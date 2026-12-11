@@ -1,0 +1,6 @@
+{
+  "name": "Piano Studio",
+  "description": "Professional sheet music notation studio, MusicXML & MIDI engine, and synchronized dual-hand waterfall piano platform.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

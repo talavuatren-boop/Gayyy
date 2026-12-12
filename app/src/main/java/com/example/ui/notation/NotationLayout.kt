@@ -1,7 +1,9 @@
 package com.example.ui.notation
 
 import com.example.music.model.*
+import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.roundToInt
 
 data class BeatXAnchor(
     val beatInMeasure: Double,
@@ -15,6 +17,14 @@ data class NoteLayout(
     val stemUp: Boolean,
     val measureIndex: Int,
     val pageIndex: Int
+)
+
+data class PedalMarkLayout(
+    val pedalType: PedalType,
+    val x: Float,
+    val endX: Float?,
+    val beatGlobal: Double,
+    val isDown: Boolean
 )
 
 data class MeasureLayout(
@@ -36,7 +46,8 @@ data class MeasureLayout(
     val startBeatGlobal: Double,
     val durationBeats: Double,
     val anchors: List<BeatXAnchor>,
-    val noteLayouts: List<NoteLayout>
+    val noteLayouts: List<NoteLayout>,
+    val pedalMarks: List<PedalMarkLayout> = emptyList()
 ) {
     fun xForBeatInMeasure(beatInMeasure: Double): Float {
         if (anchors.isEmpty()) return contentStartX
@@ -58,7 +69,7 @@ data class MeasureLayout(
         val last = anchors.last()
         val remSpan = (durationBeats - last.beatInMeasure).coerceAtLeast(1e-5)
         val t = ((clamped - last.beatInMeasure) / remSpan).toFloat().coerceIn(0f, 1f)
-        return last.x + ((rightX - 10f) - last.x) * t
+        return last.x + ((rightX - 8f) - last.x) * t
     }
 }
 
@@ -73,7 +84,7 @@ data class PageLayout(
 data class ScorePagePlan(
     val pages: List<PageLayout>,
     val allMeasures: List<MeasureLayout>,
-    val staffStep: Float = 5.5f
+    val staffStep: Float = NotationLayoutEngine.STAFF_STEP
 ) {
     fun cursorPositionAtBeat(globalBeat: Double): CursorLocation? {
         if (allMeasures.isEmpty()) return null
@@ -84,8 +95,8 @@ data class ScorePagePlan(
             pageIndex = m.pageIndex,
             measureIndex = m.measureIndex,
             x = x,
-            topY = m.trebleTopY - 22f,
-            bottomY = m.bassTopY + 44f + 22f
+            topY = m.trebleTopY - 16f,
+            bottomY = m.bassTopY + NotationLayoutEngine.STAFF_HEIGHT + 16f
         )
     }
 }
@@ -101,27 +112,25 @@ data class CursorLocation(
 object NotationLayoutEngine {
     const val PAGE_WIDTH = 960f
     const val PAGE_HEIGHT = 1280f
-    const val MARGIN_X = 56f
-    const val STAFF_STEP = 5.5f          // half-space
-    const val STAFF_HEIGHT = STAFF_STEP * 8f // 5 lines = 4 spaces = 44f
-    const val GRAND_GAP = 72f            // distance between treble bottom and bass top
-    const val SYSTEM_HEIGHT = STAFF_HEIGHT * 2f + GRAND_GAP // 160f
+    const val MARGIN_X = 52f
+    const val STAFF_STEP = 4.2f             // Engraved half-space (1 space = 8.4f)
+    const val STAFF_HEIGHT = STAFF_STEP * 8f // 5 lines = 4 spaces = 33.6f (1 SMuFL em)
+    const val GRAND_GAP = 50f               // Space between Treble bottom & Bass top
+    const val SYSTEM_HEIGHT = STAFF_HEIGHT * 2f + GRAND_GAP // 117.2f
 
     fun staffYForDiatonic(diatonicIndex: Int, clef: Clef, staffTopY: Float): Float {
-        // Treble top line = F5 (diatonic = 5*7 + 3 = 38)
-        // Bass top line = A3 (diatonic = 3*7 + 5 = 26)
         val topLineDiatonic = if (clef == Clef.TREBLE) 38 else 26
         val stepsDown = topLineDiatonic - diatonicIndex
         return staffTopY + stepsDown * STAFF_STEP
     }
 
-    fun layout(score: ScoreDocument, measuresPerSystem: Int = 2): ScorePagePlan {
+    fun layout(score: ScoreDocument, measuresPerSystem: Int = 4): ScorePagePlan {
         val timelines = score.measureTimelines
-        val systemsPerPageFirst = 4
-        val systemsPerPageNext = 5
+        val systemsPerPageFirst = 5
+        val systemsPerPageNext = 6
 
         val usableWidth = PAGE_WIDTH - MARGIN_X * 2f
-        val measureGroups = score.measures.chunked(measuresPerSystem.coerceIn(1, 4))
+        val measureGroups = score.measures.chunked(measuresPerSystem.coerceIn(1, 5))
 
         val pages = mutableListOf<PageLayout>()
         val allMeasures = mutableListOf<MeasureLayout>()
@@ -133,7 +142,8 @@ object NotationLayoutEngine {
         while (groupIdx < measureGroups.size) {
             val isFirstPage = pageIdx == 0
             val maxSys = if (isFirstPage) systemsPerPageFirst else systemsPerPageNext
-            var currentTopY = if (isFirstPage) 210f else 90f
+            var currentTopY = if (isFirstPage) 202f else 84f
+            val systemStride = SYSTEM_HEIGHT + if (isFirstPage) 78f else 72f
             val pageMeasures = mutableListOf<MeasureLayout>()
 
             var sysOnPage = 0
@@ -143,22 +153,20 @@ object NotationLayoutEngine {
                 val bassTop = trebleTop + STAFF_HEIGHT + GRAND_GAP
                 val sysBottom = bassTop + STAFF_HEIGHT
 
-                // Compute prefix widths for each measure in system
                 val prefixes = group.mapIndexed { posInSys, m ->
                     val showClef = posInSys == 0
                     val key = timelines.getOrNull(globalMeasureIdx + posInSys)?.keySignature ?: score.keySignature
                     val showKey = showClef || m.keySignature != null
                     val showTime = (globalMeasureIdx + posInSys == 0) || m.timeSignature != null
-                    var p = 18f
-                    if (showClef) p += 46f
-                    if (showKey) p += (kotlin.math.abs(key.fifths) * 11f + 8f)
-                    if (showTime) p += 30f
+                    var p = 10f
+                    if (showClef) p += 30f
+                    if (showKey && key.fifths != 0) p += (abs(key.fifths).coerceAtMost(7) * 8.2f + 6f)
+                    if (showTime) p += 22f
                     p
                 }
 
-                // Weight measure content width by beat diversity so dense 16th-note measures get more room
                 val weights = group.map { m ->
-                    val distinctBeats = m.notes.map { (it.startBeatInMeasure * 16).toInt() }.distinct().size
+                    val distinctBeats = m.notes.map { (it.startBeatInMeasure * 48.0).roundToInt() }.distinct().size
                     max(4, distinctBeats).toFloat()
                 }
                 val totalPrefix = prefixes.sum()
@@ -178,26 +186,24 @@ object NotationLayoutEngine {
                     val leftX = cursorX
                     val rightX = leftX + mWidth
                     val contentStartX = leftX + prefixes[posInSys]
-                    val contentWidth = (rightX - contentStartX - 16f).coerceAtLeast(40f)
+                    val contentWidth = (rightX - contentStartX - 12f).coerceAtLeast(36f)
 
-                    // Build proportional beat anchors
                     val sortedBeats = m.notes.map { it.startBeatInMeasure }.distinct().sorted()
                     val anchors = if (sortedBeats.isEmpty()) {
-                        listOf(BeatXAnchor(0.0, contentStartX + 12f))
+                        listOf(BeatXAnchor(0.0, contentStartX + contentWidth * 0.45f))
                     } else {
-                        // Combine linear time proportion (65%) + equal event slot (35%) for readable engraving
                         sortedBeats.mapIndexed { idx, b ->
                             val timeFrac = (b / durGlobal.coerceAtLeast(0.5)).toFloat().coerceIn(0f, 0.96f)
                             val slotFrac = idx.toFloat() / max(1, sortedBeats.size).toFloat()
-                            val blended = timeFrac * 0.65f + slotFrac * 0.35f
-                            BeatXAnchor(b, contentStartX + 8f + blended * contentWidth)
+                            val blended = timeFrac * 0.56f + slotFrac * 0.44f
+                            BeatXAnchor(b, contentStartX + 6f + blended * contentWidth)
                         }
                     }
 
-                    val anchorMap = anchors.associate { ((it.beatInMeasure * 16).toInt()) to it.x }
+                    val anchorMap = anchors.associate { ((it.beatInMeasure * 48.0).roundToInt()) to it.x }
                     val noteLayouts = m.notes.map { note ->
-                        val nx = anchorMap[(note.startBeatInMeasure * 16).toInt()]
-                            ?: contentStartX + 8f
+                        val nx = anchorMap[(note.startBeatInMeasure * 48.0).roundToInt()]
+                            ?: contentStartX + 6f
                         val clef = if (note.hand == Hand.RIGHT) Clef.TREBLE else Clef.BASS
                         val staffTop = if (note.hand == Hand.RIGHT) trebleTop else bassTop
                         val ny = if (note.isRest || note.pitch == null) {
@@ -217,7 +223,7 @@ object NotationLayoutEngine {
                         )
                     }
 
-                    val ml = MeasureLayout(
+                    val tempMeasure = MeasureLayout(
                         measureIndex = mIdx,
                         measureNumber = m.number,
                         pageIndex = pageIdx,
@@ -238,6 +244,32 @@ object NotationLayoutEngine {
                         anchors = anchors,
                         noteLayouts = noteLayouts
                     )
+
+                    val mPedalMarks = score.pedalEvents
+                        .filter { it.beatGlobal >= startGlobal - 0.02 && it.beatGlobal < startGlobal + durGlobal - 0.01 }
+                        .map { ped ->
+                            val localBeat = (ped.beatGlobal - startGlobal).coerceIn(0.0, durGlobal)
+                            val px = tempMeasure.xForBeatInMeasure(localBeat)
+                            val endX = if (ped.isDown) {
+                                val nextStop = score.pedalEvents.firstOrNull {
+                                    it.pedalType == ped.pedalType && !it.isDown && it.beatGlobal > ped.beatGlobal + 0.015
+                                }
+                                if (nextStop != null && nextStop.beatGlobal <= startGlobal + durGlobal + 0.02) {
+                                    tempMeasure.xForBeatInMeasure((nextStop.beatGlobal - startGlobal).coerceIn(0.0, durGlobal))
+                                } else {
+                                    rightX - 6f
+                                }
+                            } else null
+                            PedalMarkLayout(
+                                pedalType = ped.pedalType,
+                                x = px,
+                                endX = endX,
+                                beatGlobal = ped.beatGlobal,
+                                isDown = ped.isDown
+                            )
+                        }
+
+                    val ml = tempMeasure.copy(pedalMarks = mPedalMarks)
                     pageMeasures.add(ml)
                     allMeasures.add(ml)
                     cursorX = rightX
@@ -246,7 +278,7 @@ object NotationLayoutEngine {
                 globalMeasureIdx += group.size
                 groupIdx++
                 sysOnPage++
-                currentTopY += SYSTEM_HEIGHT + 78f
+                currentTopY += systemStride
             }
 
             pages.add(

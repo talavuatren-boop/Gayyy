@@ -66,28 +66,48 @@ class MusicEngineTest {
         ).firstOrNull { it.exists() } ?: error("Could not locate assets/scores directory")
 
         val files = assetDir.listFiles { _, name -> name.endsWith(".musicxml") }?.toList().orEmpty()
-        assertEquals(7, files.size)
+        assertEquals(8, files.size)
         val parsedByName = mutableMapOf<String, ScoreDocument>()
         files.forEach { file ->
             val doc = MusicXmlParser.parseBytes(file.readBytes(), file.name)
             parsedByName[file.name] = doc
-            assertTrue("Expected >= 16 measures in ${file.name}", doc.measures.size >= 16)
+            assertTrue("Expected >= 30 measures in ${file.name}", doc.measures.size >= 30)
             assertTrue("Expected playback events in ${file.name}", doc.playbackEvents.isNotEmpty())
             assertTrue("Expected both hands in ${file.name}", doc.playbackEvents.any { it.hand == Hand.RIGHT })
             assertTrue("Expected left hand in ${file.name}", doc.playbackEvents.any { it.hand == Hand.LEFT })
+            doc.measures.forEachIndexed { idx, m ->
+                val tl = doc.measureTimelines[idx]
+                assertTrue("Expected non-empty measure ${idx + 1} in ${file.name}", m.notes.isNotEmpty())
+                m.notes.forEach { n ->
+                    assertTrue(
+                        "Invalid start beat ${n.startBeatInMeasure} in ${file.name} m.${idx + 1}",
+                        n.startBeatInMeasure >= -1e-4 && n.startBeatInMeasure < tl.durationBeats + 1e-4
+                    )
+                    assertTrue(
+                        "Invalid duration ${n.durationBeats} in ${file.name} m.${idx + 1}",
+                        n.durationBeats > 0.0
+                    )
+                }
+            }
         }
 
         val canonAb = parsedByName["canon_in_ab_major.musicxml"] ?: error("Missing canon_in_ab_major.musicxml")
         assertEquals(-4, canonAb.keySignature.fifths)
         assertEquals("Ab Major", canonAb.keySignature.displayName)
-        assertEquals(28, canonAb.measures.size)
+        assertEquals(32, canonAb.measures.size)
+
+        val sonataAb = parsedByName["sonata_ab_op26.musicxml"] ?: error("Missing sonata_ab_op26.musicxml")
+        assertEquals(-4, sonataAb.keySignature.fifths)
+        assertEquals("Ab Major", sonataAb.keySignature.displayName)
+        assertEquals(TimeSignature(3, 8), sonataAb.timeSignature)
+        assertEquals(34, sonataAb.measures.size)
 
         assertEquals(35, parsedByName["prelude_c_major.musicxml"]?.measures?.size)
-        assertEquals(25, parsedByName["fur_elise.musicxml"]?.measures?.size)
-        assertEquals(24, parsedByName["canon_in_d.musicxml"]?.measures?.size)
-        assertEquals(20, parsedByName["moonlight_sonata.musicxml"]?.measures?.size)
-        assertEquals(20, parsedByName["gymnopedie_1.musicxml"]?.measures?.size)
-        assertEquals(16, parsedByName["minuet_in_g.musicxml"]?.measures?.size)
+        assertEquals(84, parsedByName["fur_elise.musicxml"]?.measures?.size)
+        assertEquals(32, parsedByName["canon_in_d.musicxml"]?.measures?.size)
+        assertEquals(36, parsedByName["moonlight_sonata.musicxml"]?.measures?.size)
+        assertEquals(39, parsedByName["gymnopedie_1.musicxml"]?.measures?.size)
+        assertEquals(32, parsedByName["minuet_in_g.musicxml"]?.measures?.size)
 
         val onlineItems = com.example.data.repository.OnlineSheetRepository().getVerifiedMutopiaCatalog()
         assertTrue(onlineItems.isNotEmpty())
@@ -318,5 +338,198 @@ class MusicEngineTest {
         assertTrue(pose.fingerPress[1] > 0.1f)
         assertTrue(pose.fingerPress[3] > 0.1f)
         assertEquals(0f, pose.fingerPress[5], 0.001f)
+    }
+
+    @Test
+    fun `three-pedal system roundtrips through MusicXML, MIDI, and NotationLayout`() {
+        val pedals = listOf(
+            PedalEvent(0.0, true, PedalType.SUSTAIN),
+            PedalEvent(0.0, true, PedalType.UNA_CORDA),
+            PedalEvent(1.0, true, PedalType.SOSTENUTO),
+            PedalEvent(3.5, false, PedalType.SUSTAIN),
+            PedalEvent(4.0, false, PedalType.UNA_CORDA),
+            PedalEvent(6.0, false, PedalType.SOSTENUTO)
+        )
+        val original = sampleScore().copy(pedalEvents = pedals)
+
+        // MusicXML roundtrip
+        val xml = MusicXmlSerializer.serialize(original)
+        val fromXml = MusicXmlParser.parseXmlString(xml, scoreId = original.id)
+        assertTrue(fromXml.pedalEvents.any { it.pedalType == PedalType.SUSTAIN && it.isDown })
+        assertTrue(fromXml.pedalEvents.any { it.pedalType == PedalType.SOSTENUTO && it.isDown })
+        assertTrue(fromXml.pedalEvents.any { it.pedalType == PedalType.UNA_CORDA && it.isDown })
+
+        // MIDI CC64 / CC66 / CC67 roundtrip
+        val midiBytes = MidiCodec.encodeToMidi(original)
+        val fromMidi = MidiCodec.parseBytes(midiBytes, "three_pedals.mid")
+        assertTrue(fromMidi.pedalEvents.any { it.pedalType == PedalType.SUSTAIN && it.isDown })
+        assertTrue(fromMidi.pedalEvents.any { it.pedalType == PedalType.SOSTENUTO && it.isDown })
+        assertTrue(fromMidi.pedalEvents.any { it.pedalType == PedalType.UNA_CORDA && it.isDown })
+
+        // NotationLayoutEngine creates measure pedal marks safely
+        val plan = NotationLayoutEngine.layout(original, measuresPerSystem = 2)
+        val allMarks = plan.pages.flatMap { it.measures }.flatMap { it.pedalMarks }
+        assertTrue(allMarks.any { it.pedalType == PedalType.SUSTAIN && it.isDown })
+        assertTrue(allMarks.any { it.pedalType == PedalType.SOSTENUTO && it.isDown })
+        assertTrue(allMarks.any { it.pedalType == PedalType.UNA_CORDA && it.isDown })
+    }
+
+    @Test
+    fun `audio engine selective sostenuto and soft pedal behave warmly without clipping`() {
+        val engine = com.example.audio.PianoAudioEngine()
+        engine.setVolume(0.9f)
+        engine.setSoftPedal(true)
+
+        // Play C3 and latch it selectively with Sostenuto
+        engine.noteOn("bass_c3", 48, 92)
+        engine.renderStereoFrames(512, ShortArray(512 * 2))
+        engine.setSostenutoPedal(true)
+        engine.noteOff("bass_c3") // Should keep ringing via sostenuto
+
+        // Play G4 after sostenuto is down; releasing G4 should NOT hold G4 indefinitely
+        engine.noteOn("mid_g4", 67, 88)
+        engine.renderStereoFrames(512, ShortArray(512 * 2))
+        engine.noteOff("mid_g4")
+
+        val tailBuf = ShortArray(2048 * 2)
+        engine.renderStereoFrames(2048, tailBuf)
+        val peak = tailBuf.maxOf { kotlin.math.abs(it.toInt()) }
+        assertTrue("Expected selective sostenuto note to sustain audibly, peak=$peak", peak > 300)
+        assertTrue("Expected non-clipping output, peak=$peak", peak <= Short.MAX_VALUE)
+
+        engine.setSostenutoPedal(false)
+        engine.setSoftPedal(false)
+        engine.allNotesOff()
+    }
+
+    @Test
+    fun `notation layout produces finite coordinates across all 8 bundled scores and empty edge cases`() {
+        val assetDir = listOf(
+            File("src/main/assets/scores"),
+            File("app/src/main/assets/scores")
+        ).firstOrNull { it.exists() } ?: error("Could not locate assets/scores directory")
+
+        val files = assetDir.listFiles { _, name -> name.endsWith(".musicxml") }?.toList().orEmpty()
+        assertEquals(8, files.size)
+        files.forEach { file ->
+            val doc = MusicXmlParser.parseBytes(file.readBytes(), file.name)
+            val plan = NotationLayoutEngine.layout(doc, measuresPerSystem = 4)
+            assertTrue("Expected non-empty pages for ${file.name}", plan.pages.isNotEmpty())
+            plan.pages.forEach { page ->
+                assertTrue(page.measures.isNotEmpty())
+                page.measures.forEach { m ->
+                    assertTrue("Invalid measure width in ${file.name}", m.rightX > m.leftX)
+                    m.noteLayouts.forEach { nl ->
+                        assertTrue("NaN note x in ${file.name}", nl.x.isFinite())
+                        assertTrue("NaN note y in ${file.name}", nl.y.isFinite())
+                    }
+                    m.pedalMarks.forEach { pm ->
+                        assertTrue("NaN pedal x in ${file.name}", pm.x.isFinite())
+                        val endX = pm.endX
+                        if (endX != null) assertTrue("NaN pedal endX in ${file.name}", endX.isFinite())
+                    }
+                }
+            }
+            listOf(0.0, doc.totalBeats * 0.5, doc.totalBeats).forEach { b ->
+                val cursor = plan.cursorPositionAtBeat(b)
+                assertNotNull("Expected valid cursor at beat $b in ${file.name}", cursor)
+                assertTrue(cursor!!.x.isFinite())
+                assertTrue(cursor.bottomY > cursor.topY)
+            }
+        }
+
+        // Empty-measure score edge case
+        val emptyDoc = ScoreDocument(id = "empty", title = "Empty", composer = "Test")
+        val emptyPlan = NotationLayoutEngine.layout(emptyDoc, measuresPerSystem = 4)
+        assertTrue(emptyPlan.pages.isEmpty())
+        assertNull(emptyPlan.cursorPositionAtBeat(0.0))
+
+        // Single-measure rest-only blank score edge case
+        val restOnlyDoc = ScoreDocument(
+            id = "rest_only",
+            title = "Blank",
+            composer = "Test",
+            measures = listOf(
+                ScoreMeasure(
+                    1,
+                    listOf(
+                        ScoreNote("r1", null, true, Hand.RIGHT, 1, 1, 0.0, 4.0, NoteType.WHOLE),
+                        ScoreNote("r2", null, true, Hand.LEFT, 2, 2, 0.0, 4.0, NoteType.WHOLE)
+                    )
+                )
+            )
+        )
+        val restPlan = NotationLayoutEngine.layout(restOnlyDoc, measuresPerSystem = 4)
+        assertEquals(1, restPlan.pages.size)
+        assertNotNull(restPlan.cursorPositionAtBeat(2.0))
+    }
+
+    @Test
+    fun `hands pose and hit-test stay valid at extreme right edge and small canvas sizes`() {
+        val keys88 = PianoKeyboardGeometry.buildKeys(
+            KeyboardRangePreset.FULL_88.minMidi,
+            KeyboardRangePreset.FULL_88.maxMidi
+        )
+        val keyMap = keys88.associateBy { it.midi }
+        val pose = com.example.ui.hands.SmoothedHandPose(108f)
+        com.example.ui.hands.updateSmoothedHandPose(
+            pose = pose,
+            hand = Hand.RIGHT,
+            targetCenterMidi = 108,
+            pressedFingerToMidi = mapOf(5 to 108),
+            keyMap = keyMap,
+            minMidi = KeyboardRangePreset.FULL_88.minMidi,
+            maxMidi = KeyboardRangePreset.FULL_88.maxMidi,
+            dtSec = 0.016f
+        )
+        assertTrue(pose.centerXNorm in 0f..1f)
+        assertTrue(pose.fingerTargetX[5] in 0f..1f)
+
+        assertNull(
+            com.example.ui.hands.hitTestPerspectiveKeyboard(
+                keys = keys88,
+                sx = 1f,
+                sy = 1f,
+                width = 0f,
+                height = 0f,
+                viewMode = com.example.ui.hands.HandViewMode.MODE_3D,
+                cameraPitchDeg = 46f
+            )
+        )
+    }
+
+    @Test
+    fun `metronome grid aligns accurately across 4-4, 3-4, 3-8, and 6-8 time signatures`() {
+        fun makeDoc(ts: TimeSignature, bars: Int = 2): ScoreDocument = ScoreDocument(
+            id = "meter_${ts.beats}_${ts.beatType}",
+            title = "Meter Test",
+            composer = "Test",
+            timeSignature = ts,
+            measures = (1..bars).map { ScoreMeasure(it, emptyList()) }
+        )
+
+        val doc44 = makeDoc(TimeSignature(4, 4))
+        assertEquals(0 to 0, doc44.metronomeTickAtBeat(0.0))
+        assertEquals(1 to 1, doc44.metronomeTickAtBeat(1.0))
+        assertEquals(3 to 3, doc44.metronomeTickAtBeat(3.0))
+        assertEquals(4 to 0, doc44.metronomeTickAtBeat(4.0))
+
+        val doc34 = makeDoc(TimeSignature(3, 4))
+        assertEquals(0 to 0, doc34.metronomeTickAtBeat(0.0))
+        assertEquals(2 to 2, doc34.metronomeTickAtBeat(2.0))
+        assertEquals(3 to 0, doc34.metronomeTickAtBeat(3.0))
+
+        // 3/8 has 3 eighth-note beats per bar (0.5 quarter-beat step, 1.5 quarter-beats per bar)
+        val doc38 = makeDoc(TimeSignature(3, 8))
+        assertEquals(0 to 0, doc38.metronomeTickAtBeat(0.0))
+        assertEquals(1 to 1, doc38.metronomeTickAtBeat(0.5))
+        assertEquals(2 to 2, doc38.metronomeTickAtBeat(1.0))
+        assertEquals(3 to 0, doc38.metronomeTickAtBeat(1.5))
+
+        // 6/8 has 2 compound dotted-quarter beats per bar (1.5 quarter-beat step, 3.0 quarter-beats per bar)
+        val doc68 = makeDoc(TimeSignature(6, 8))
+        assertEquals(0 to 0, doc68.metronomeTickAtBeat(0.0))
+        assertEquals(1 to 1, doc68.metronomeTickAtBeat(1.5))
+        assertEquals(2 to 0, doc68.metronomeTickAtBeat(3.0))
     }
 }

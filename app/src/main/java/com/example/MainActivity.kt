@@ -6,6 +6,13 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -19,6 +26,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -37,6 +45,7 @@ import androidx.navigation.compose.rememberNavController
 import com.example.audio.PlaybackState
 import com.example.audio.SampleLoadState
 import com.example.data.repository.LoadedScoreContent
+import com.example.ui.components.CompactPedalStatusStrip
 import com.example.ui.screens.*
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.PianoStudioViewModel
@@ -271,45 +280,61 @@ fun PianoStudioAppShell(
             },
             bottomBar = {
                 if (!isWideScreen && showChrome) {
-                    NavigationBar(
-                        containerColor = StudioSurface,
-                        contentColor = StudioTextPrimary,
-                        tonalElevation = 0.dp,
-                        windowInsets = WindowInsets.navigationBars
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(StudioSurface.copy(alpha = 0.96f))
+                            .windowInsetsPadding(WindowInsets.navigationBars)
                     ) {
-                        StudioDestination.entries.forEach { dest ->
-                            val selected = currentRoute == dest.route
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { navigateTo(dest) },
-                                icon = {
-                                    Icon(
-                                        imageVector = iconForDestination(dest, selected),
-                                        contentDescription = dest.label
-                                    )
-                                },
-                                label = {
-                                    Text(
-                                        text = when (dest) {
-                                            StudioDestination.LIBRARY -> "Home"
-                                            StudioDestination.STUDIO -> "Score"
-                                            StudioDestination.PLAYER -> "Player"
-                                            StudioDestination.HANDS -> "Hands"
-                                            StudioDestination.AI_LAB -> "Tools"
-                                        },
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = MuseBlueBright,
-                                    selectedTextColor = MuseBlueBright,
-                                    indicatorColor = MuseBlueContainer,
-                                    unselectedIconColor = StudioTextMuted,
-                                    unselectedTextColor = StudioTextMuted
-                                ),
-                                modifier = Modifier.testTag("nav_${dest.route}")
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            HorizontalDivider(
+                                thickness = 0.6.dp,
+                                color = StudioBorder.copy(alpha = 0.55f)
                             )
+                            NavigationBar(
+                                containerColor = Color.Transparent,
+                                contentColor = StudioTextPrimary,
+                                tonalElevation = 0.dp,
+                                windowInsets = WindowInsets(0, 0, 0, 0),
+                                modifier = Modifier.heightIn(min = 62.dp)
+                            ) {
+                                StudioDestination.entries.forEach { dest ->
+                                    val selected = currentRoute == dest.route
+                                    NavigationBarItem(
+                                        selected = selected,
+                                        onClick = { navigateTo(dest) },
+                                        icon = {
+                                            Icon(
+                                                imageVector = iconForDestination(dest, selected),
+                                                contentDescription = dest.label,
+                                                modifier = Modifier.size(21.dp)
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                text = when (dest) {
+                                                    StudioDestination.LIBRARY -> "Home"
+                                                    StudioDestination.STUDIO -> "Score"
+                                                    StudioDestination.PLAYER -> "Player"
+                                                    StudioDestination.HANDS -> "Hands"
+                                                    StudioDestination.AI_LAB -> "Tools"
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        },
+                                        colors = NavigationBarItemDefaults.colors(
+                                            selectedIconColor = MuseBlueBright,
+                                            selectedTextColor = MuseBlueBright,
+                                            indicatorColor = MuseBlue.copy(alpha = 0.16f),
+                                            unselectedIconColor = StudioTextMuted,
+                                            unselectedTextColor = StudioTextMuted
+                                        ),
+                                        modifier = Modifier.testTag("nav_${dest.route}")
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -323,7 +348,24 @@ fun PianoStudioAppShell(
                 NavHost(
                     navController = navController,
                     startDestination = StudioDestination.LIBRARY.route,
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier.fillMaxSize(),
+                    enterTransition = {
+                        fadeIn(tween(240, easing = FastOutSlowInEasing)) +
+                            slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { it / 16 } +
+                            scaleIn(tween(240, easing = FastOutSlowInEasing), initialScale = 0.985f)
+                    },
+                    exitTransition = {
+                        fadeOut(tween(180, easing = FastOutSlowInEasing)) +
+                            slideOutHorizontally(tween(200, easing = FastOutSlowInEasing)) { -it / 24 }
+                    },
+                    popEnterTransition = {
+                        fadeIn(tween(240, easing = FastOutSlowInEasing)) +
+                            slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { -it / 16 }
+                    },
+                    popExitTransition = {
+                        fadeOut(tween(180, easing = FastOutSlowInEasing)) +
+                            slideOutHorizontally(tween(200, easing = FastOutSlowInEasing)) { it / 24 }
+                    }
                 ) {
                     composable(StudioDestination.LIBRARY.route) {
                         HomeLibraryScreen(
@@ -459,28 +501,28 @@ private fun MuseScoreTopWorkspaceBar(
     onOpenLoop: () -> Unit,
     onRetrySamples: () -> Unit
 ) {
-    Surface(
-        color = StudioSurface,
-        border = BorderStroke(1.dp, StudioBorder)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(StudioSurface.copy(alpha = 0.96f))
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
-                .padding(horizontal = 12.dp, vertical = 6.dp),
+                .padding(horizontal = 14.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.weight(1f)
             ) {
                 Surface(
-                    color = MuseBlueContainer,
-                    border = BorderStroke(1.dp, MuseBlue.copy(alpha = 0.55f)),
-                    shape = RoundedCornerShape(6.dp),
-                    modifier = Modifier.size(30.dp)
+                    color = MuseBlue.copy(alpha = 0.16f),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.size(32.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
@@ -497,9 +539,9 @@ private fun MuseScoreTopWorkspaceBar(
                         text = "Piano Studio",
                         style = MaterialTheme.typography.titleSmall,
                         color = StudioTextPrimary,
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.Bold
                     )
-                    VerticalDivider(modifier = Modifier.height(20.dp), color = StudioBorder)
+                    VerticalDivider(modifier = Modifier.height(18.dp), color = StudioBorder.copy(alpha = 0.7f))
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         StudioDestination.entries.forEach { dest ->
                             val selected = currentRoute == dest.route
@@ -511,16 +553,15 @@ private fun MuseScoreTopWorkspaceBar(
                                 StudioDestination.AI_LAB -> "Tools"
                             }
                             Surface(
-                                color = if (selected) MuseBlueContainer else StudioSurface,
-                                border = BorderStroke(1.dp, if (selected) MuseBlue else StudioBorder),
-                                shape = RoundedCornerShape(6.dp),
+                                color = if (selected) MuseBlue.copy(alpha = 0.18f) else Color.Transparent,
+                                shape = RoundedCornerShape(50),
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
+                                    .clip(RoundedCornerShape(50))
                                     .clickable { onNavigate(dest) }
                                     .testTag("rail_${dest.route}")
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
@@ -542,16 +583,25 @@ private fun MuseScoreTopWorkspaceBar(
                 } else {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Piano Studio",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MuseBlueBright
-                        )
-                        Text(
                             text = activeScoreTitle,
                             style = MaterialTheme.typography.titleSmall,
                             color = StudioTextPrimary,
+                            fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
+                        )
+                        val subLabel = when (sampleLoadState) {
+                            is SampleLoadState.Loading -> "Grand ${sampleLoadState.loadedCount}/${sampleLoadState.totalCount}"
+                            is SampleLoadState.Error -> "Acoustic Grand · Tap to sync"
+                            else -> "Concert Grand · ${playbackState.effectiveBpm} BPM"
+                        }
+                        Text(
+                            text = subLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (sampleLoadState is SampleLoadState.Error) ChampagneGoldBright else StudioTextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = if (sampleLoadState is SampleLoadState.Error) Modifier.clickable { onRetrySamples() } else Modifier
                         )
                     }
                 }
@@ -562,42 +612,45 @@ private fun MuseScoreTopWorkspaceBar(
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 if (isWideScreen) {
+                    CompactPedalStatusStrip(
+                        softDown = playbackState.softPedal,
+                        sostenutoDown = playbackState.sostenutoPedal,
+                        sustainDown = playbackState.sustainPedal,
+                        fullPedalPiece = playbackState.fullPedalPiece
+                    )
                     val sampleLabel = when (sampleLoadState) {
                         is SampleLoadState.Loading -> "Grand ${sampleLoadState.loadedCount}/${sampleLoadState.totalCount}"
                         is SampleLoadState.Ready -> "Concert Grand"
-                        is SampleLoadState.Error -> "Retry Samples"
+                        is SampleLoadState.Error -> "Sync Grand"
                         SampleLoadState.Idle -> "Grand Audio"
                     }
                     val sampleColor = when (sampleLoadState) {
-                        is SampleLoadState.Error -> StudioError
                         is SampleLoadState.Ready -> StudioSuccess
                         else -> ChampagneGoldBright
                     }
                     Surface(
                         color = StudioSurfaceElevated,
-                        border = BorderStroke(1.dp, StudioBorder),
-                        shape = RoundedCornerShape(6.dp),
+                        shape = RoundedCornerShape(50),
                         modifier = if (sampleLoadState is SampleLoadState.Error) {
-                            Modifier.clickable { onRetrySamples() }
+                            Modifier.clip(RoundedCornerShape(50)).clickable { onRetrySamples() }
                         } else Modifier
                     ) {
                         Text(
                             text = sampleLabel,
                             style = MaterialTheme.typography.labelSmall,
                             color = sampleColor,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                         )
                     }
                 }
 
                 Surface(
                     color = StudioSurfaceElevated,
-                    border = BorderStroke(1.dp, StudioBorder),
-                    shape = RoundedCornerShape(6.dp)
+                    shape = RoundedCornerShape(50)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
@@ -615,8 +668,8 @@ private fun MuseScoreTopWorkspaceBar(
                     }
                 }
 
-                IconButton(onClick = onRewind, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Filled.FastRewind, contentDescription = "Rewind", tint = StudioTextSecondary, modifier = Modifier.size(18.dp))
+                IconButton(onClick = onRewind, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Filled.FastRewind, contentDescription = "Rewind", tint = StudioTextSecondary, modifier = Modifier.size(17.dp))
                 }
                 FilledIconButton(
                     onClick = onTogglePlay,
@@ -624,37 +677,38 @@ private fun MuseScoreTopWorkspaceBar(
                         containerColor = MuseBlue,
                         contentColor = StudioTextPrimary
                     ),
-                    modifier = Modifier.size(34.dp)
+                    modifier = Modifier.size(32.dp)
                 ) {
                     Icon(
                         imageVector = if (playbackState.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                         contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(17.dp)
                     )
                 }
-                IconButton(onClick = onStop, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Filled.Stop, contentDescription = "Stop", tint = StudioTextSecondary, modifier = Modifier.size(18.dp))
+                IconButton(onClick = onStop, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Filled.Stop, contentDescription = "Stop", tint = StudioTextSecondary, modifier = Modifier.size(17.dp))
                 }
-                IconButton(onClick = onToggleMetronome, modifier = Modifier.size(34.dp)) {
+                IconButton(onClick = onToggleMetronome, modifier = Modifier.size(32.dp)) {
                     Icon(
                         Icons.Outlined.Timer,
                         contentDescription = "Metronome",
                         tint = if (playbackState.metronomeEnabled) ChampagneGoldBright else StudioTextMuted,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(17.dp)
                     )
                 }
                 if (isWideScreen) {
-                    IconButton(onClick = onOpenLoop, modifier = Modifier.size(34.dp)) {
+                    IconButton(onClick = onOpenLoop, modifier = Modifier.size(32.dp)) {
                         Icon(
                             Icons.Outlined.Repeat,
                             contentDescription = "Loop",
                             tint = if (playbackState.loopEnabled) MuseBlueBright else StudioTextMuted,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(17.dp)
                         )
                     }
                 }
             }
         }
+        HorizontalDivider(thickness = 0.6.dp, color = StudioBorder.copy(alpha = 0.5f))
     }
 }
 

@@ -22,8 +22,10 @@ object MusicXmlSerializer {
         sb.appendLine("""  </part-list>""")
         sb.appendLine("""  <part id="P1">""")
 
+        val timelines = score.measureTimelines
         var activeTime = score.timeSignature
         score.measures.forEachIndexed { index, measure ->
+            val mStartBeat = timelines.getOrNull(index)?.startBeatGlobal ?: 0.0
             sb.appendLine("""    <measure number="${measure.number}">""")
             val emitAttributes = index == 0 || measure.keySignature != null || measure.timeSignature != null
             if (emitAttributes) {
@@ -53,7 +55,29 @@ object MusicXmlSerializer {
                 sb.appendLine("""      <direction placement="above"><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>$tempo</per-minute></metronome></direction-type><sound tempo="$tempo"/></direction>""")
             }
 
-            val measureTicks = (activeTime.measureQuarterBeats * DIVISIONS).roundToInt().coerceAtLeast(1)
+            val mDur = activeTime.measureQuarterBeats
+            val measureTicks = (mDur * DIVISIONS).roundToInt().coerceAtLeast(1)
+            val mPedals = score.pedalEvents.filter {
+                it.beatGlobal >= mStartBeat - 0.02 && it.beatGlobal < mStartBeat + mDur - 0.01
+            }
+            for (ped in mPedals) {
+                val offsetTicks = ((ped.beatGlobal - mStartBeat) * DIVISIONS).roundToInt().coerceIn(0, measureTicks)
+                when (ped.pedalType) {
+                    PedalType.SUSTAIN -> {
+                        val pType = if (ped.isDown) "start" else "stop"
+                        sb.appendLine("""      <direction placement="below"><direction-type><pedal type="$pType" line="yes" sign="yes"/></direction-type><offset>$offsetTicks</offset></direction>""")
+                    }
+                    PedalType.SOSTENUTO -> {
+                        val pType = if (ped.isDown) "start" else "stop"
+                        sb.appendLine("""      <direction placement="below"><direction-type><pedal type="$pType" sostenuto="yes" line="yes" sign="yes"/></direction-type><offset>$offsetTicks</offset></direction>""")
+                    }
+                    PedalType.UNA_CORDA -> {
+                        val words = if (ped.isDown) "una corda" else "tre corde"
+                        sb.appendLine("""      <direction placement="below"><direction-type><words font-style="italic">$words</words></direction-type><offset>$offsetTicks</offset></direction>""")
+                    }
+                }
+            }
+
             val rightNotes = measure.notes.filter { it.hand == Hand.RIGHT }
             val leftNotes = measure.notes.filter { it.hand == Hand.LEFT }
 

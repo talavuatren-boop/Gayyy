@@ -16,7 +16,7 @@ private val PianoStudioDarkColorScheme = darkColorScheme(
     onSecondary = StudioBg,
     secondaryContainer = ChampagneGoldContainer,
     onSecondaryContainer = ChampagneGoldBright,
-    tertiary = MidnightLavender,
+    tertiary = AccentIceBlue,
     onTertiary = StudioBg,
     background = StudioBg,
     onBackground = StudioTextPrimary,
@@ -29,18 +29,17 @@ private val PianoStudioDarkColorScheme = darkColorScheme(
     surfaceContainer = StudioSurfaceElevated,
     surfaceContainerHigh = StudioSurfaceHighest,
     outline = StudioBorder,
-    outlineVariant = StudioBorder.copy(alpha = 0.65f),
+    outlineVariant = StudioBorder.copy(alpha = 0.55f),
     error = StudioError,
     onError = StudioBg
 )
 
-// Crisp MuseScore Studio architectural corner radii
 val StudioShapes = Shapes(
-    extraSmall = RoundedCornerShape(4.dp),
-    small = RoundedCornerShape(6.dp),
-    medium = RoundedCornerShape(8.dp),
-    large = RoundedCornerShape(10.dp),
-    extraLarge = RoundedCornerShape(14.dp)
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(22.dp),
+    extraLarge = RoundedCornerShape(28.dp)
 )
 
 @Composable

@@ -3,6 +3,7 @@ package com.example.audio
 import com.example.music.fingering.FingeringAnalyzer
 import com.example.music.model.Hand
 import com.example.music.model.PedalEvent
+import com.example.music.model.PedalType
 import com.example.music.model.PlaybackNoteEvent
 import com.example.music.model.ScoreDocument
 import kotlinx.coroutines.*
@@ -11,7 +12,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import java.util.concurrent.ConcurrentHashMap
-import kotlin.math.floor
 
 enum class HandPlaybackMode(val label: String) {
     BOTH("Both Hands"),
@@ -23,6 +23,7 @@ data class PlaybackState(
     val scoreId: String? = null,
     val isPlaying: Boolean = false,
     val currentBeat: Double = 0.0,
+    val beatUpdatedAtNs: Long = 0L,
     val totalBeats: Double = 4.0,
     val currentMeasureIndex: Int = 0,
     val measureCount: Int = 1,
@@ -35,11 +36,14 @@ data class PlaybackState(
     val loopEndMeasure: Int = 0,
     val metronomeEnabled: Boolean = false,
     val sustainPedal: Boolean = false,
+    val sostenutoPedal: Boolean = false,
+    val softPedal: Boolean = false,
+    val fullPedalPiece: Boolean = false,
     val transposeSemitones: Int = 0,
     val octaveShift: Int = 0,
     val volume: Float = 0.92f,
-    val pianoTone: Float = 0.0f,
-    val reverbAmount: Float = 0.20f,
+    val pianoTone: Float = -0.10f,
+    val reverbAmount: Float = 0.18f,
     val stereoWidth: Float = 0.0f,
     val velocitySensitivity: Float = 1.0f,
     val maxPolyphony: Int = 128,
@@ -55,8 +59,11 @@ data class PlaybackState(
 }
 
 /**
- * Single synchronized playback clock driving Score Studio cursor,
- * Waterfall Piano Player, Virtual Hands, hardware MIDI input, and PianoAudioEngine.
+ * Single zero-drift monotonic clock driving Score Studio cursor, Waterfall Piano Player,
+ * Virtual Hands kinematics, hardware MIDI input, metronome beat grid, and PianoAudioEngine.
+ *
+ * Visualizers read [interpolatedBeat] lock-free inside `withFrameNanos` while StateFlow emissions
+ * fire only on discrete musical events (or ~8Hz for transport sliders) to keep UI at 60–120fps.
  */
 class PlaybackEngine(
     private val audioEngine: PianoAudioEngine,
@@ -68,11 +75,45 @@ class PlaybackEngine(
     private var currentScore: ScoreDocument? = null
     private var events: List<PlaybackNoteEvent> = emptyList()
     private var pedalEvents: List<PedalEvent> = emptyList()
+
     private var manualSustainDown = false
     private var scoreSustainDown = false
-    private val soundingScoreVoices = ConcurrentHashMap<String, Int>() // noteId -> transposed midi
+    private var manualSostenutoDown = false
+    private var scoreSostenutoDown = false
+    private var manualSoftDown = false
+    private var scoreSoftDown = false
+    private var fullPedalLocked = false
+
+    private val soundingScoreVoices = ConcurrentHashMap<String, Int>()
     private var tickerJob: Job? = null
-    private var lastMetronomeBeatSlot: Int = -1
+    private var lastMetronomeTickSlot: Int = -1
+    private var lastUiBeatEmitNs: Long = 0L
+
+    // Lock-free monotonic clock anchor for VSync 60-120fps queries without recomposition
+    @Volatile private var anchorBeat: Double = 0.0
+    @Volatile private var anchorNs: Long = 0L
+    @Volatile private var anchorBeatsPerSec: Double = 100.0 / 60.0
+    @Volatile private var anchorTotalBeats: Double = 4.0
+    @Volatile private var clockRunning: Boolean = false
+    @Volatile private var activeBaseTempoAtAnchor: Int = 100
+
+    fun interpolatedBeat(nowNs: Long = System.nanoTime()): Double {
+        if (!clockRunning) return anchorBeat
+        val dtSec = ((nowNs - anchorNs) / 1_000_000_000.0).coerceAtLeast(0.0)
+        return (anchorBeat + anchorBeatsPerSec * dtSec).coerceIn(0.0, anchorTotalBeats)
+    }
+
+    private fun stampAnchor(beat: Double, nowNs: Long = System.nanoTime(), running: Boolean = clockRunning) {
+        val score = currentScore
+        val st = _state.value
+        val scoreTempo = score?.effectiveTempoAtBeat(beat) ?: st.baseBpm
+        activeBaseTempoAtAnchor = st.bpmOverride ?: scoreTempo
+        val effBpm = (activeBaseTempoAtAnchor * st.speedMultiplier).toDouble().coerceIn(15.0, 320.0)
+        anchorBeat = beat.coerceIn(0.0, anchorTotalBeats)
+        anchorNs = nowNs
+        anchorBeatsPerSec = effBpm / 60.0
+        clockRunning = running
+    }
 
     fun loadScore(score: ScoreDocument) {
         stop()
@@ -80,27 +121,41 @@ class PlaybackEngine(
         events = score.playbackEvents
         pedalEvents = score.pedalEvents
         scoreSustainDown = false
+        scoreSostenutoDown = false
+        scoreSoftDown = false
+        anchorTotalBeats = score.totalBeats
+        val now = System.nanoTime()
+        stampAnchor(0.0, now, running = false)
+
         val fingerMap = FingeringAnalyzer.assignFingers(events)
-        val total = score.totalBeats
         val mCount = score.measures.size.coerceAtLeast(1)
+        val effSustain = manualSustainDown || fullPedalLocked
+        val effSostenuto = manualSostenutoDown
+        val effSoft = manualSoftDown
         _state.update {
             it.copy(
                 scoreId = score.id,
                 currentBeat = 0.0,
-                totalBeats = total,
+                beatUpdatedAtNs = now,
+                totalBeats = anchorTotalBeats,
                 currentMeasureIndex = 0,
                 measureCount = mCount,
                 baseBpm = score.tempoBpm,
                 bpmOverride = null,
                 loopStartMeasure = 0,
                 loopEndMeasure = (mCount - 1).coerceAtLeast(0),
-                sustainPedal = manualSustainDown,
+                sustainPedal = effSustain,
+                sostenutoPedal = effSostenuto,
+                softPedal = effSoft,
+                fullPedalPiece = fullPedalLocked,
                 activeNoteIds = emptySet(),
                 activeMidiHands = emptyMap(),
                 activeFingers = fingerMap
             )
         }
-        audioEngine.setSustainPedal(manualSustainDown)
+        audioEngine.setSustainPedal(effSustain)
+        audioEngine.setSostenutoPedal(effSostenuto)
+        audioEngine.setSoftPedal(effSoft)
     }
 
     fun ensureAudioActive() {
@@ -114,39 +169,77 @@ class PlaybackEngine(
     fun play() {
         val score = currentScore ?: return
         if (_state.value.isPlaying) return
-        if (_state.value.currentBeat >= score.totalBeats - 0.02) {
+        if (interpolatedBeat() >= score.totalBeats - 0.02) {
             seekToBeat(0.0)
         }
         audioEngine.start()
         audioEngine.ensureActive()
         applyAllAudioSettings()
-        lastMetronomeBeatSlot = floor(_state.value.currentBeat).toInt() - 1
-        _state.update { it.copy(isPlaying = true) }
+
+        val now = System.nanoTime()
+        val startBeat = anchorBeat
+        stampAnchor(startBeat, now, running = true)
+        lastMetronomeTickSlot = -1
+        lastUiBeatEmitNs = 0L
+
+        _state.update {
+            it.copy(
+                isPlaying = true,
+                currentBeat = startBeat,
+                beatUpdatedAtNs = now
+            )
+        }
+
+        // Fire downbeat/current slot click immediately at start if metronome is enabled
+        if (_state.value.metronomeEnabled) {
+            val (tickSlot, beatInBar) = score.metronomeTickAtBeat(startBeat)
+            lastMetronomeTickSlot = tickSlot
+            audioEngine.playMetronomeClick(accent = beatInBar == 0)
+        }
+        syncNotesAtBeat(startBeat, now, forceStateEmit = true)
 
         tickerJob?.cancel()
         tickerJob = scope.launch(Dispatchers.Default) {
-            var lastNs = System.nanoTime()
-            while (isActive && _state.value.isPlaying) {
-                delay(16L)
-                val nowNs = System.nanoTime()
-                val dtSec = ((nowNs - lastNs) / 1_000_000_000.0).coerceIn(0.0, 0.08)
-                lastNs = nowNs
-                advanceFrame(dtSec)
+            try {
+                while (isActive && clockRunning) {
+                    delay(4L)
+                    val tickNow = System.nanoTime()
+                    advanceClock(tickNow)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                clockRunning = false
+                _state.update { it.copy(isPlaying = false) }
             }
         }
     }
 
     fun pause() {
+        val now = System.nanoTime()
+        val cur = interpolatedBeat(now)
+        clockRunning = false
+        stampAnchor(cur, now, running = false)
         tickerJob?.cancel()
         tickerJob = null
         releaseAllScoreVoices()
         scoreSustainDown = false
-        val effectiveSustain = manualSustainDown
-        audioEngine.setSustainPedal(effectiveSustain)
+        scoreSostenutoDown = false
+        scoreSoftDown = false
+        val effSustain = manualSustainDown || fullPedalLocked
+        val effSostenuto = manualSostenutoDown
+        val effSoft = manualSoftDown
+        audioEngine.setSustainPedal(effSustain)
+        audioEngine.setSostenutoPedal(effSostenuto)
+        audioEngine.setSoftPedal(effSoft)
         _state.update {
             it.copy(
                 isPlaying = false,
-                sustainPedal = effectiveSustain,
+                currentBeat = cur,
+                beatUpdatedAtNs = now,
+                sustainPedal = effSustain,
+                sostenutoPedal = effSostenuto,
+                softPedal = effSoft,
                 activeNoteIds = emptySet(),
                 activeMidiHands = emptyMap()
             )
@@ -159,47 +252,49 @@ class PlaybackEngine(
     }
 
     fun rewind() {
-        val wasPlaying = _state.value.isPlaying
-        releaseAllScoreVoices()
-        val targetBeat = if (_state.value.loopEnabled) {
-            measureStartBeat(_state.value.loopStartMeasure)
+        val st = _state.value
+        val targetBeat = if (st.loopEnabled) {
+            measureStartBeat(st.loopStartMeasure)
         } else 0.0
-        scoreSustainDown = computeScoreSustainAtBeat(targetBeat)
-        val effSustain = manualSustainDown || scoreSustainDown
-        audioEngine.setSustainPedal(effSustain)
-        _state.update {
-            it.copy(
-                currentBeat = targetBeat,
-                currentMeasureIndex = currentScore?.measureIndexAtBeat(targetBeat) ?: 0,
-                sustainPedal = effSustain,
-                activeNoteIds = emptySet(),
-                activeMidiHands = emptyMap()
-            )
-        }
-        lastMetronomeBeatSlot = floor(targetBeat).toInt() - 1
-        if (wasPlaying) syncNotesAtBeat(targetBeat)
+        seekToBeat(targetBeat)
     }
 
     fun seekToBeat(beat: Double) {
-        val total = currentScore?.totalBeats ?: 4.0
+        val score = currentScore
+        val total = score?.totalBeats ?: 4.0
         val clamped = beat.coerceIn(0.0, total)
+        val now = System.nanoTime()
+        val playing = _state.value.isPlaying
         releaseAllScoreVoices()
-        lastMetronomeBeatSlot = floor(clamped).toInt() - 1
-        val mIdx = currentScore?.measureIndexAtBeat(clamped) ?: 0
-        scoreSustainDown = if (_state.value.isPlaying) computeScoreSustainAtBeat(clamped) else false
-        val effSustain = manualSustainDown || scoreSustainDown
+        stampAnchor(clamped, now, running = playing)
+        lastMetronomeTickSlot = if (score != null) score.metronomeTickAtBeat(clamped).first - 1 else -1
+        lastUiBeatEmitNs = now
+
+        val mIdx = score?.measureIndexAtBeat(clamped) ?: 0
+        scoreSustainDown = if (playing) computeScorePedalAtBeat(clamped, PedalType.SUSTAIN) else false
+        scoreSostenutoDown = if (playing) computeScorePedalAtBeat(clamped, PedalType.SOSTENUTO) else false
+        scoreSoftDown = if (playing) computeScorePedalAtBeat(clamped, PedalType.UNA_CORDA) else false
+        val effSustain = manualSustainDown || scoreSustainDown || fullPedalLocked
+        val effSostenuto = manualSostenutoDown || scoreSostenutoDown
+        val effSoft = manualSoftDown || scoreSoftDown
         audioEngine.setSustainPedal(effSustain)
+        audioEngine.setSostenutoPedal(effSostenuto)
+        audioEngine.setSoftPedal(effSoft)
+
         _state.update {
             it.copy(
                 currentBeat = clamped,
+                beatUpdatedAtNs = now,
                 currentMeasureIndex = mIdx,
                 sustainPedal = effSustain,
+                sostenutoPedal = effSostenuto,
+                softPedal = effSoft,
                 activeNoteIds = emptySet(),
                 activeMidiHands = emptyMap()
             )
         }
-        if (_state.value.isPlaying) {
-            syncNotesAtBeat(clamped)
+        if (playing) {
+            syncNotesAtBeat(clamped, now, forceStateEmit = true)
         } else {
             updateVisualHighlightsOnly(clamped)
         }
@@ -210,17 +305,25 @@ class PlaybackEngine(
     }
 
     fun setSpeed(multiplier: Float) {
-        _state.update { it.copy(speedMultiplier = multiplier.coerceIn(0.25f, 1.5f)) }
+        val now = System.nanoTime()
+        val cur = interpolatedBeat(now)
+        val clamped = multiplier.coerceIn(0.25f, 1.5f)
+        _state.update { it.copy(speedMultiplier = clamped, currentBeat = cur, beatUpdatedAtNs = now) }
+        stampAnchor(cur, now, running = clockRunning)
     }
 
     fun setBpmOverride(bpm: Int?) {
-        _state.update { it.copy(bpmOverride = bpm?.coerceIn(30, 260)) }
+        val now = System.nanoTime()
+        val cur = interpolatedBeat(now)
+        val clamped = bpm?.coerceIn(30, 260)
+        _state.update { it.copy(bpmOverride = clamped, currentBeat = cur, beatUpdatedAtNs = now) }
+        stampAnchor(cur, now, running = clockRunning)
     }
 
     fun setHandMode(mode: HandPlaybackMode) {
         releaseAllScoreVoices()
         _state.update { it.copy(handMode = mode) }
-        if (_state.value.isPlaying) syncNotesAtBeat(_state.value.currentBeat)
+        if (_state.value.isPlaying) syncNotesAtBeat(interpolatedBeat(), System.nanoTime(), forceStateEmit = true)
     }
 
     fun setLoop(
@@ -235,14 +338,46 @@ class PlaybackEngine(
     }
 
     fun setMetronomeEnabled(enabled: Boolean) {
+        if (enabled && _state.value.isPlaying) {
+            val score = currentScore
+            lastMetronomeTickSlot = if (score != null) {
+                score.metronomeTickAtBeat(interpolatedBeat()).first - 1
+            } else -1
+        }
         _state.update { it.copy(metronomeEnabled = enabled) }
     }
 
     fun setSustainPedal(down: Boolean) {
         manualSustainDown = down
-        val effective = manualSustainDown || scoreSustainDown
+        val effective = manualSustainDown || scoreSustainDown || fullPedalLocked
         audioEngine.setSustainPedal(effective)
         _state.update { it.copy(sustainPedal = effective) }
+    }
+
+    fun setSostenutoPedal(down: Boolean) {
+        manualSostenutoDown = down
+        val effective = manualSostenutoDown || scoreSostenutoDown
+        audioEngine.setSostenutoPedal(effective)
+        _state.update { it.copy(sostenutoPedal = effective) }
+    }
+
+    fun setSoftPedal(down: Boolean) {
+        manualSoftDown = down
+        val effective = manualSoftDown || scoreSoftDown
+        audioEngine.setSoftPedal(effective)
+        _state.update { it.copy(softPedal = effective) }
+    }
+
+    fun setFullPedalPiece(enabled: Boolean) {
+        fullPedalLocked = enabled
+        val effective = manualSustainDown || scoreSustainDown || fullPedalLocked
+        audioEngine.setSustainPedal(effective)
+        _state.update {
+            it.copy(
+                fullPedalPiece = enabled,
+                sustainPedal = effective
+            )
+        }
     }
 
     fun setTranspose(semitones: Int) {
@@ -348,20 +483,28 @@ class PlaybackEngine(
         audioEngine.setVelocitySensitivity(st.velocitySensitivity)
         audioEngine.setMaxPolyphony(st.maxPolyphony)
         audioEngine.setPitchBend(st.pitchBendSemitones)
-        audioEngine.setSustainPedal(manualSustainDown || scoreSustainDown)
+        audioEngine.setSustainPedal(manualSustainDown || scoreSustainDown || fullPedalLocked)
+        audioEngine.setSostenutoPedal(manualSostenutoDown || scoreSostenutoDown)
+        audioEngine.setSoftPedal(manualSoftDown || scoreSoftDown)
     }
 
-    private fun computeScoreSustainAtBeat(beat: Double): Boolean {
+    private fun computeScorePedalAtBeat(beat: Double, type: PedalType): Boolean {
         if (pedalEvents.isEmpty()) return false
-        return pedalEvents.lastOrNull { it.beatGlobal <= beat + 1e-6 }?.isDown ?: false
+        return pedalEvents.lastOrNull { it.pedalType == type && it.beatGlobal <= beat + 1e-6 }?.isDown ?: false
     }
 
-    private fun advanceFrame(dtSec: Double) {
+    private fun advanceClock(nowNs: Long) {
         val score = currentScore ?: return
         val st = _state.value
-        val activeBpm = (st.bpmOverride ?: score.effectiveTempoAtBeat(st.currentBeat)) * st.speedMultiplier
-        val beatsPerSec = activeBpm / 60.0
-        var nextBeat = st.currentBeat + beatsPerSec * dtSec
+        val dtSec = ((nowNs - anchorNs) / 1_000_000_000.0).coerceAtLeast(0.0)
+        var nextBeat = anchorBeat + anchorBeatsPerSec * dtSec
+
+        // Re-anchor smoothly if score contains an automated measure tempo change
+        val scoreTempoNow = score.effectiveTempoAtBeat(nextBeat)
+        val desiredBase = st.bpmOverride ?: scoreTempoNow
+        if (desiredBase != activeBaseTempoAtAnchor) {
+            stampAnchor(nextBeat, nowNs, running = true)
+        }
 
         // Check loop bounds
         if (st.loopEnabled) {
@@ -369,19 +512,30 @@ class PlaybackEngine(
             val loopEndBeat = measureEndBeat(st.loopEndMeasure)
             if (nextBeat >= loopEndBeat) {
                 releaseAllScoreVoices()
-                nextBeat = loopStartBeat + (nextBeat - loopEndBeat).coerceIn(0.0, 0.25)
-                lastMetronomeBeatSlot = floor(nextBeat).toInt() - 1
+                nextBeat = loopStartBeat + (nextBeat - loopEndBeat).coerceIn(0.0, 0.08)
+                stampAnchor(nextBeat, nowNs, running = true)
+                lastMetronomeTickSlot = score.metronomeTickAtBeat(nextBeat).first - 1
             }
         } else if (nextBeat >= score.totalBeats) {
+            clockRunning = false
+            stampAnchor(score.totalBeats, nowNs, running = false)
             releaseAllScoreVoices()
             scoreSustainDown = false
-            audioEngine.setSustainPedal(manualSustainDown)
+            scoreSostenutoDown = false
+            scoreSoftDown = false
+            val effSustain = manualSustainDown || fullPedalLocked
+            audioEngine.setSustainPedal(effSustain)
+            audioEngine.setSostenutoPedal(manualSostenutoDown)
+            audioEngine.setSoftPedal(manualSoftDown)
             _state.update {
                 it.copy(
                     isPlaying = false,
                     currentBeat = score.totalBeats,
+                    beatUpdatedAtNs = nowNs,
                     currentMeasureIndex = (score.measures.size - 1).coerceAtLeast(0),
-                    sustainPedal = manualSustainDown,
+                    sustainPedal = effSustain,
+                    sostenutoPedal = manualSostenutoDown,
+                    softPedal = manualSoftDown,
                     activeNoteIds = emptySet(),
                     activeMidiHands = emptyMap()
                 )
@@ -390,33 +544,38 @@ class PlaybackEngine(
             return
         }
 
-        // Metronome click on integer beat crossings
+        // Time-signature-aware metronome tick detection (handles 4/4, 3/4, 3/8, 6/8 accurately)
         if (st.metronomeEnabled) {
-            val beatSlot = floor(nextBeat).toInt()
-            if (beatSlot > lastMetronomeBeatSlot) {
-                lastMetronomeBeatSlot = beatSlot
-                val mIdx = score.measureIndexAtBeat(nextBeat)
-                val tl = score.measureTimelines.getOrNull(mIdx)
-                val beatInMeasure = if (tl != null) floor(nextBeat - tl.startBeatGlobal).toInt() else 0
-                audioEngine.playMetronomeClick(accent = beatInMeasure == 0)
+            val (tickSlot, beatInBar) = score.metronomeTickAtBeat(nextBeat)
+            if (tickSlot > lastMetronomeTickSlot) {
+                lastMetronomeTickSlot = tickSlot
+                audioEngine.playMetronomeClick(accent = beatInBar == 0)
             }
         }
 
-        syncNotesAtBeat(nextBeat)
+        syncNotesAtBeat(nextBeat, nowNs, forceStateEmit = false)
     }
 
-    private fun syncNotesAtBeat(beat: Double) {
+    private fun syncNotesAtBeat(beat: Double, nowNs: Long = System.nanoTime(), forceStateEmit: Boolean = false) {
         val score = currentScore ?: return
         val st = _state.value
         val pitchOffset = st.transposeSemitones + st.octaveShift * 12
 
-        // Update score CC64 damper pedal before triggering new/ended notes on this beat
-        val nextScoreSustain = computeScoreSustainAtBeat(beat)
+        val nextScoreSustain = computeScorePedalAtBeat(beat, PedalType.SUSTAIN)
         if (nextScoreSustain != scoreSustainDown) {
             scoreSustainDown = nextScoreSustain
-            audioEngine.setSustainPedal(manualSustainDown || scoreSustainDown)
+            audioEngine.setSustainPedal(manualSustainDown || scoreSustainDown || fullPedalLocked)
         }
-        val effSustain = manualSustainDown || scoreSustainDown
+        val nextScoreSoft = computeScorePedalAtBeat(beat, PedalType.UNA_CORDA)
+        if (nextScoreSoft != scoreSoftDown) {
+            scoreSoftDown = nextScoreSoft
+            audioEngine.setSoftPedal(manualSoftDown || scoreSoftDown)
+        }
+        val nextScoreSostenuto = computeScorePedalAtBeat(beat, PedalType.SOSTENUTO)
+        if (!nextScoreSostenuto && scoreSostenutoDown) {
+            scoreSostenutoDown = false
+            audioEngine.setSostenutoPedal(manualSostenutoDown)
+        }
 
         val shouldSoundIds = mutableSetOf<String>()
         val midiHands = mutableMapOf<Int, Hand>()
@@ -439,14 +598,12 @@ class PlaybackEngine(
             }
         }
 
-        // Stop voices that ended
         val endedIds = soundingScoreVoices.keys.filter { it !in shouldSoundIds }
         for (id in endedIds) {
             audioEngine.noteOff("score_$id")
             soundingScoreVoices.remove(id)
         }
 
-        // Start newly active voices
         for (ev in activeEvents) {
             if (!soundingScoreVoices.containsKey(ev.noteId)) {
                 val transposed = (ev.midiNumber + pitchOffset).coerceIn(21, 108)
@@ -455,15 +612,39 @@ class PlaybackEngine(
             }
         }
 
+        if (nextScoreSostenuto && !scoreSostenutoDown) {
+            scoreSostenutoDown = true
+            audioEngine.setSostenutoPedal(true)
+        }
+
+        val effSustain = manualSustainDown || scoreSustainDown || fullPedalLocked
+        val effSostenuto = manualSostenutoDown || scoreSostenutoDown
+        val effSoft = manualSoftDown || scoreSoftDown
         val mIdx = score.measureIndexAtBeat(beat)
-        _state.update {
-            it.copy(
-                currentBeat = beat,
-                currentMeasureIndex = mIdx,
-                sustainPedal = effSustain,
-                activeNoteIds = shouldSoundIds,
-                activeMidiHands = midiHands
-            )
+
+        val discreteChanged = forceStateEmit ||
+            mIdx != st.currentMeasureIndex ||
+            effSustain != st.sustainPedal ||
+            effSostenuto != st.sostenutoPedal ||
+            effSoft != st.softPedal ||
+            shouldSoundIds != st.activeNoteIds ||
+            midiHands != st.activeMidiHands
+        val timeForScrubberTick = (nowNs - lastUiBeatEmitNs) >= 120_000_000L
+
+        if (discreteChanged || timeForScrubberTick) {
+            lastUiBeatEmitNs = nowNs
+            _state.update {
+                it.copy(
+                    currentBeat = beat,
+                    beatUpdatedAtNs = nowNs,
+                    currentMeasureIndex = mIdx,
+                    sustainPedal = effSustain,
+                    sostenutoPedal = effSostenuto,
+                    softPedal = effSoft,
+                    activeNoteIds = shouldSoundIds,
+                    activeMidiHands = midiHands
+                )
+            }
         }
     }
 

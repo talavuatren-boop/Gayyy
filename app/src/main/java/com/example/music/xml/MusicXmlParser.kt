@@ -123,6 +123,7 @@ object MusicXmlParser {
         val measureOrder = mutableListOf<Int>()
         val measureNotesMap = linkedMapOf<Int, MutableList<ScoreNote>>()
         val measureMetaMap = linkedMapOf<Int, MeasureMeta>()
+        val rawPedals = mutableListOf<RawPedal>()
         var noteIdCounter = 0
 
         val partElements = root.childElements("part")
@@ -181,9 +182,10 @@ object MusicXmlParser {
                             }
                         }
                         "direction" -> {
+                            val dirTypeEl = el.firstChildElement("direction-type")
                             val soundTempo = el.firstChildElement("sound")
                                 ?.getAttribute("tempo")?.toDoubleOrNull()?.toInt()
-                            val metroTempo = el.firstChildElement("direction-type")
+                            val metroTempo = dirTypeEl
                                 ?.firstChildElement("metronome")
                                 ?.firstChildElement("per-minute")
                                 ?.textContent?.trim()?.toDoubleOrNull()?.toInt()
@@ -195,6 +197,57 @@ object MusicXmlParser {
                                 }
                                 measureMetaMap[measureNum]?.tempoBpm = tempo
                             }
+
+                            val offsetTicks = el.firstChildElement("offset")?.textContent?.trim()?.toIntOrNull() ?: 0
+                            val div = currentDivisions.coerceAtLeast(1).toDouble()
+                            val dirBeat = ((cursorTicks + offsetTicks).coerceAtLeast(0)) / div
+
+                            // Check <pedal type="start|stop|change|continue"/>
+                            val pedalEl = dirTypeEl?.firstChildElement("pedal")
+                            if (pedalEl != null) {
+                                val pTypeAttr = pedalEl.getAttribute("type").lowercase()
+                                val attrStr = buildString {
+                                    append(pedalEl.getAttribute("line"))
+                                    append(' ')
+                                    append(pedalEl.getAttribute("sign"))
+                                    append(' ')
+                                    append(pedalEl.getAttribute("sostenuto"))
+                                    append(' ')
+                                    append(pedalEl.getAttribute("soft"))
+                                    append(' ')
+                                    append(el.getAttribute("type"))
+                                }.lowercase()
+                                val resolvedType = when {
+                                    "sost" in attrStr || pedalEl.getAttribute("sostenuto") == "yes" -> PedalType.SOSTENUTO
+                                    "soft" in attrStr || "una" in attrStr || pedalEl.getAttribute("soft") == "yes" -> PedalType.UNA_CORDA
+                                    else -> PedalType.SUSTAIN
+                                }
+                                when (pTypeAttr) {
+                                    "start", "sostenuto" -> rawPedals.add(RawPedal(measureNum, dirBeat, isDown = true, resolvedType))
+                                    "stop" -> rawPedals.add(RawPedal(measureNum, dirBeat, isDown = false, resolvedType))
+                                    "change", "discontinue" -> {
+                                        rawPedals.add(RawPedal(measureNum, (dirBeat - 0.01).coerceAtLeast(0.0), isDown = false, resolvedType))
+                                        if (pTypeAttr == "change") {
+                                            rawPedals.add(RawPedal(measureNum, dirBeat, isDown = true, resolvedType))
+                                        }
+                                    }
+                                }
+                            } else {
+                                // Check <words> for pedal text markings (Ped., *, Sost., una corda, tre corde)
+                                val wordsText = dirTypeEl?.firstChildElement("words")?.textContent?.trim()?.lowercase().orEmpty()
+                                when {
+                                    wordsText.contains("una corda") || wordsText.contains("con sordino") ->
+                                        rawPedals.add(RawPedal(measureNum, dirBeat, isDown = true, PedalType.UNA_CORDA))
+                                    wordsText.contains("tre corde") || wordsText.contains("senza sordino") ->
+                                        rawPedals.add(RawPedal(measureNum, dirBeat, isDown = false, PedalType.UNA_CORDA))
+                                    wordsText.contains("sost.") || wordsText.contains("sostenuto") ->
+                                        rawPedals.add(RawPedal(measureNum, dirBeat, isDown = true, PedalType.SOSTENUTO))
+                                    wordsText == "ped." || wordsText == "ped" ->
+                                        rawPedals.add(RawPedal(measureNum, dirBeat, isDown = true, PedalType.SUSTAIN))
+                                    wordsText == "*" ->
+                                        rawPedals.add(RawPedal(measureNum, dirBeat, isDown = false, PedalType.SUSTAIN))
+                                }
+                            }
                         }
                         "sound" -> {
                             val tempo = el.getAttribute("tempo").toDoubleOrNull()?.toInt()
@@ -204,6 +257,15 @@ object MusicXmlParser {
                                     hasSetGlobalTempo = true
                                 }
                                 measureMetaMap[measureNum]?.tempoBpm = tempo
+                            }
+                            // MIDI damper attributes on <sound damper-pedal="yes|no"/>
+                            when (el.getAttribute("damper-pedal").lowercase()) {
+                                "yes", "127" -> rawPedals.add(
+                                    RawPedal(measureNum, cursorTicks / currentDivisions.coerceAtLeast(1).toDouble(), true, PedalType.SUSTAIN)
+                                )
+                                "no", "0" -> rawPedals.add(
+                                    RawPedal(measureNum, cursorTicks / currentDivisions.coerceAtLeast(1).toDouble(), false, PedalType.SUSTAIN)
+                                )
                             }
                         }
                         "backup" -> {
@@ -316,6 +378,24 @@ object MusicXmlParser {
             )
         }
 
+        // Convert raw per-measure pedal cues into global beat positions using the computed timeline
+        val measureStartBeats = mutableMapOf<Int, Double>()
+        var beatAcc = 0.0
+        var activeTs = globalTime
+        for (m in measures) {
+            m.timeSignature?.let { activeTs = it }
+            measureStartBeats[m.number] = beatAcc
+            beatAcc += activeTs.measureQuarterBeats
+        }
+        val pedalEvents = rawPedals.mapNotNull { rp ->
+            val mStart = measureStartBeats[rp.measureNumber] ?: return@mapNotNull null
+            PedalEvent(
+                beatGlobal = (mStart + rp.beatInMeasure).coerceAtLeast(0.0),
+                isDown = rp.isDown,
+                pedalType = rp.pedalType
+            )
+        }.sortedWith(compareBy({ it.beatGlobal }, { if (it.isDown) 1 else 0 }))
+
         val finalTitle = listOfNotNull(workTitle, movementTitle)
             .firstOrNull { it.isNotBlank() } ?: fallbackTitle.ifBlank { "Untitled Score" }
 
@@ -329,6 +409,7 @@ object MusicXmlParser {
             timeSignature = globalTime,
             tempoBpm = globalTempo,
             measures = measures,
+            pedalEvents = pedalEvents,
             sourceFormat = ScoreFormat.MUSIC_XML,
             isEditable = true,
             pageCount = ((measures.size + 11) / 12).coerceAtLeast(1)
@@ -375,5 +456,12 @@ object MusicXmlParser {
         var keySignature: KeySignature? = null,
         var timeSignature: TimeSignature? = null,
         var tempoBpm: Int? = null
+    )
+
+    private data class RawPedal(
+        val measureNumber: Int,
+        val beatInMeasure: Double,
+        val isDown: Boolean,
+        val pedalType: PedalType
     )
 }

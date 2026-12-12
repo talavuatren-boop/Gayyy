@@ -36,7 +36,7 @@ class PianoAudioEngine(
     companion object {
         private const val TAG = "PianoAudioEngine"
         private const val SAMPLE_RATE = 44100
-        private const val BUFFER_FRAMES = 1024
+        private const val BUFFER_FRAMES = 512
         const val HARD_MAX_VOICES = 128
         private const val MAX_PARTIALS = 14
         private const val LUT_SIZE = 4096
@@ -87,6 +87,10 @@ class PianoAudioEngine(
         var tonePresence = 0f
         var hpPrevIn = 0f
 
+        // Pedal states
+        var sostenutoLatched = false
+        var softScale = 1.0f
+
         // Mode A: Sample playback
         var isSampleVoice = false
         var sampleData: FloatArray? = null
@@ -102,11 +106,8 @@ class PianoAudioEngine(
         var hammerAmp = 0f
         var hammerMul = 0.996f
         var hammerEnv = 1f
-        var woodInc = 0.0
-        var feltInc = 0.0
-        var woodPhase = 0.0
-        var feltPhase = 0.0
         var hammerLp = 0f
+        var hammerLp2 = 0f
         var noiseSeed = 0x5F3759DF
         var partialCount = 0
         val partialIncs = DoubleArray(MAX_PARTIALS)
@@ -114,47 +115,39 @@ class PianoAudioEngine(
         val partialMuls = FloatArray(MAX_PARTIALS)
         val partialPhases = DoubleArray(MAX_PARTIALS)
         val partialEnvs = FloatArray(MAX_PARTIALS)
-        var detuneInc1 = 0.0
-        var detuneInc2 = 0.0
-        var detunePhase1 = 0.0
-        var detunePhase2 = 0.0
     }
 
     private class MetronomeClick {
         var active = false
         var freqInc = 0.0
-        var amplitude = 0f
-        var decayMul = 0.998f
-        var totalSamples = 0
+        var overtoneInc = 0.0
         var phase = 0.0
+        var overtonePhase = 0.0
+        var amplitude = 0f
+        var decayMul = 0.996f
+        var totalSamples = 0
         var env = 1f
         var samplePos = 0
     }
 
     /**
-     * Warm spruce soundboard resonance + diffused wooden concert stage reflections.
-     * Uses two resonant wood body lowpass/bandpass modes (~185 Hz & ~640 Hz) and longer
-     * heavily-damped prime reflections (40ms-100ms) so there is zero electric comb ringing.
+     * Warm spruce soundboard resonance + diffused concert-stage allpass ambience.
+     * Uses two series Schroeder allpass diffusers (zero comb ringing) + lowpass wood body warmth
+     * (~170Hz & ~520Hz) and sympathetic damper-up air bloom for authentic acoustic grand sound.
      */
     private class ConcertResonator {
-        private val tL1 = FloatArray(1789) // ~40.5 ms
-        private val tL2 = FloatArray(2593) // ~58.8 ms
-        private val tL3 = FloatArray(3517) // ~79.7 ms
-        private val tL4 = FloatArray(4421) // ~100.2 ms
+        // Series allpass diffusers (zero resonant comb peaks)
+        private val apL1 = FloatArray(331); private var pApL1 = 0
+        private val apL2 = FloatArray(541); private var pApL2 = 0
+        private val apR1 = FloatArray(353); private var pApR1 = 0
+        private val apR2 = FloatArray(571); private var pApR2 = 0
 
-        private val tR1 = FloatArray(1867) // ~42.3 ms
-        private val tR2 = FloatArray(2671) // ~60.5 ms
-        private val tR3 = FloatArray(3607) // ~81.8 ms
-        private val tR4 = FloatArray(4519) // ~102.5 ms
-
-        private var pL1 = 0; private var pL2 = 0; private var pL3 = 0; private var pL4 = 0
-        private var pR1 = 0; private var pR2 = 0; private var pR3 = 0; private var pR4 = 0
-        private var lpL1 = 0f; private var lpL2 = 0f; private var lpL3 = 0f; private var lpL4 = 0f
-        private var lpR1 = 0f; private var lpR2 = 0f; private var lpR3 = 0f; private var lpR4 = 0f
-        private var bodyLowL = 0f
-        private var bodyLowR = 0f
-        private var bodyMidL = 0f
-        private var bodyMidR = 0f
+        // Long warm hall reflections
+        private val tailL = FloatArray(3109); private var pTailL = 0
+        private val tailR = FloatArray(3373); private var pTailR = 0
+        private var lpTailL = 0f; private var lpTailR = 0f
+        private var bodyLowL = 0f; private var bodyLowR = 0f
+        private var bodyMidL = 0f; private var bodyMidR = 0f
 
         fun processStereo(
             dryL: Float,
@@ -163,13 +156,13 @@ class PianoAudioEngine(
             reverbAmount: Float,
             outPair: FloatArray
         ) {
-            // Acoustic grand spruce soundboard warmth (smooth ~185Hz & ~640Hz wood resonance)
-            bodyLowL += 0.026f * (dryL - bodyLowL)
-            bodyLowR += 0.026f * (dryR - bodyLowR)
-            bodyMidL += 0.088f * (dryL - bodyMidL)
-            bodyMidR += 0.088f * (dryR - bodyMidR)
-            val exL = dryL * 0.94f + bodyLowL * 0.14f + (bodyMidL - bodyLowL) * 0.08f
-            val exR = dryR * 0.94f + bodyLowR * 0.14f + (bodyMidR - bodyLowR) * 0.08f
+            // Acoustic grand spruce soundboard warmth (~170Hz & ~520Hz body resonance)
+            bodyLowL += 0.024f * (dryL - bodyLowL)
+            bodyLowR += 0.024f * (dryR - bodyLowR)
+            bodyMidL += 0.072f * (dryL - bodyMidL)
+            bodyMidR += 0.072f * (dryR - bodyMidR)
+            val exL = dryL * 0.93f + bodyLowL * 0.16f + (bodyMidL - bodyLowL) * 0.09f
+            val exR = dryR * 0.93f + bodyLowR * 0.16f + (bodyMidR - bodyLowR) * 0.09f
 
             if (reverbAmount <= 0.01f && !pedalDown) {
                 outPair[0] = exL
@@ -177,36 +170,41 @@ class PianoAudioEngine(
                 return
             }
 
-            val baseFb = 0.12f + reverbAmount * 0.34f
-            val fb = if (pedalDown) (baseFb + 0.10f).coerceAtMost(0.56f) else baseFb
-            // Heavy high-frequency stage air absorption prevents glassy/metallic shimmer
-            val damp = 0.14f
+            // Diffuse through allpass stages (flat frequency magnitude, no metallic comb!)
+            val gAp = 0.46f
+            val dL1 = apL1[pApL1]; val vL1 = exL + dL1 * gAp; apL1[pApL1] = vL1
+            val yL1 = dL1 - vL1 * gAp
+            if (++pApL1 >= apL1.size) pApL1 = 0
 
-            val yL1 = tL1[pL1]; lpL1 += damp * (yL1 - lpL1); tL1[pL1] = exL + lpL1 * fb
-            if (++pL1 >= tL1.size) pL1 = 0
-            val yL2 = tL2[pL2]; lpL2 += damp * (yL2 - lpL2); tL2[pL2] = exL - lpL2 * fb * 0.89f
-            if (++pL2 >= tL2.size) pL2 = 0
-            val yL3 = tL3[pL3]; lpL3 += damp * (yL3 - lpL3); tL3[pL3] = exL + lpL3 * fb * 0.81f
-            if (++pL3 >= tL3.size) pL3 = 0
-            val yL4 = tL4[pL4]; lpL4 += damp * (yL4 - lpL4); tL4[pL4] = exL - lpL4 * fb * 0.72f
-            if (++pL4 >= tL4.size) pL4 = 0
+            val dL2 = apL2[pApL2]; val vL2 = yL1 + dL2 * gAp; apL2[pApL2] = vL2
+            val diffL = dL2 - vL2 * gAp
+            if (++pApL2 >= apL2.size) pApL2 = 0
 
-            val crossInR = exR * 0.86f + exL * 0.14f
-            val yR1 = tR1[pR1]; lpR1 += damp * (yR1 - lpR1); tR1[pR1] = crossInR + lpR1 * fb
-            if (++pR1 >= tR1.size) pR1 = 0
-            val yR2 = tR2[pR2]; lpR2 += damp * (yR2 - lpR2); tR2[pR2] = crossInR - lpR2 * fb * 0.88f
-            if (++pR2 >= tR2.size) pR2 = 0
-            val yR3 = tR3[pR3]; lpR3 += damp * (yR3 - lpR3); tR3[pR3] = crossInR + lpR3 * fb * 0.80f
-            if (++pR3 >= tR3.size) pR3 = 0
-            val yR4 = tR4[pR4]; lpR4 += damp * (yR4 - lpR4); tR4[pR4] = crossInR - lpR4 * fb * 0.71f
-            if (++pR4 >= tR4.size) pR4 = 0
+            val dR1 = apR1[pApR1]; val vR1 = exR + dR1 * gAp; apR1[pApR1] = vR1
+            val yR1 = dR1 - vR1 * gAp
+            if (++pApR1 >= apR1.size) pApR1 = 0
 
-            val wetL = (lpL1 + lpL2 + lpL3 + lpL4) * 0.12f
-            val wetR = (lpR1 + lpR2 + lpR3 + lpR4) * 0.12f
-            val mixAmt = (reverbAmount * 0.42f + if (pedalDown) 0.11f else 0.0f).coerceIn(0f, 0.58f)
+            val dR2 = apR2[pApR2]; val vR2 = yR1 + dR2 * gAp; apR2[pApR2] = vR2
+            val diffR = dR2 - vR2 * gAp
+            if (++pApR2 >= apR2.size) pApR2 = 0
 
-            outPair[0] = exL + wetL * mixAmt
-            outPair[1] = exR + wetR * mixAmt
+            val baseFb = 0.16f + reverbAmount * 0.34f
+            val fb = if (pedalDown) (baseFb + 0.14f).coerceAtMost(0.62f) else baseFb
+            val damp = 0.12f // Strong air absorption removes upper-mid synthetic ring
+
+            val tL = tailL[pTailL]
+            lpTailL += damp * (tL - lpTailL)
+            tailL[pTailL] = diffL + lpTailL * fb
+            if (++pTailL >= tailL.size) pTailL = 0
+
+            val tR = tailR[pTailR]
+            lpTailR += damp * (tR - lpTailR)
+            tailR[pTailR] = (diffR * 0.85f + diffL * 0.15f) + lpTailR * fb
+            if (++pTailR >= tailR.size) pTailR = 0
+
+            val mixAmt = (reverbAmount * 0.34f + if (pedalDown) 0.12f else 0.0f).coerceIn(0f, 0.50f)
+            outPair[0] = exL + lpTailL * mixAmt
+            outPair[1] = exR + lpTailR * mixAmt
         }
     }
 
@@ -220,8 +218,10 @@ class PianoAudioEngine(
     @Volatile private var masterVolume = 0.92f
     @Volatile private var duckMultiplier = 1.0f
     @Volatile private var sustainPedalDown = false
-    @Volatile private var pianoTone = 0.0f // -1.0 (Warm) .. +1.0 (Bright)
-    @Volatile private var reverbAmount = 0.20f // Subtle concert hall default preserves dry grand clarity
+    @Volatile private var sostenutoPedalDown = false
+    @Volatile private var softPedalDown = false
+    @Volatile private var pianoTone = -0.10f // Slightly warm concert grand default
+    @Volatile private var reverbAmount = 0.18f // Natural stage ambience
     @Volatile private var stereoWidth = 0.0f // 0.0 (Mono Safe for Emulators) .. 1.0 (Concert Stereo)
     @Volatile private var velocitySensitivity = 1.0f // 0.5 (Soft) .. 1.5 (Concert)
     @Volatile private var maxPolyphony = 128 // 32 .. 128
@@ -374,12 +374,48 @@ class PianoAudioEngine(
         if (wasDown && !down) {
             synchronized(voiceLock) {
                 for (slot in voicePool) {
-                    if (slot.active && !slot.keyDown && slot.hasDamper) {
+                    if (slot.active && !slot.keyDown && !slot.sostenutoLatched && slot.hasDamper) {
                         slot.releasing = true
                     }
                 }
             }
         }
+    }
+
+    /**
+     * Middle Sostenuto Pedal (CC66):
+     * Pressing down selectively latches ONLY notes whose keys are currently held down.
+     * Notes struck afterwards remain dry/staccato unless Sustain (CC64) is also down.
+     */
+    fun setSostenutoPedal(down: Boolean) {
+        val wasDown = sostenutoPedalDown
+        sostenutoPedalDown = down
+        synchronized(voiceLock) {
+            if (!wasDown && down) {
+                for (slot in voicePool) {
+                    if (slot.active && slot.keyDown && !slot.releasing && slot.hasDamper) {
+                        slot.sostenutoLatched = true
+                    }
+                }
+            } else if (wasDown && !down) {
+                for (slot in voicePool) {
+                    if (slot.sostenutoLatched) {
+                        slot.sostenutoLatched = false
+                        if (slot.active && !slot.keyDown && !sustainPedalDown && slot.hasDamper) {
+                            slot.releasing = true
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Left Una Corda / Soft Pedal (CC67):
+     * Shifts hammer line so hammers strike fewer strings, yielding a gentler, warmer tone.
+     */
+    fun setSoftPedal(down: Boolean) {
+        softPedalDown = down
     }
 
     fun noteOn(voiceId: String, midi: Int, velocity: Int = 84) {
@@ -396,17 +432,20 @@ class PianoAudioEngine(
         val sens = velocitySensitivity.toDouble().coerceIn(0.5, 1.5)
         val curveExp = 0.60 + sens * 0.65 // 0.925 (soft/forgiving) .. 1.575 (wide concert dynamic)
         val curvedVel = velRaw.pow(curveExp)
-        val ampCurve = (0.14 + 0.92 * curvedVel).toFloat()
+        val isSoft = softPedalDown
+        val softGain = if (isSoft) 0.72f else 1.0f
+        val ampCurve = (0.14 + 0.92 * curvedVel).toFloat() * softGain
 
         // Try real CC-BY 3.0 Salamander Concert Grand multisample first
         val zoneMatch = sampleBank?.resolveZone(clampedMidi)
 
-        // Compute natural dynamic felt-hammer brightness filter modulated by velocity + user Piano Tone
+        // Compute natural dynamic felt-hammer brightness filter modulated by velocity + user Piano Tone + Una Corda
         val toneShift = pianoTone.toDouble() // -1..+1
-        val baseCutoff = 900.0 + curvedVel * 9200.0 + normPitch * 2200.0
-        val tonedCutoff = (baseCutoff * 2.0.pow(toneShift * 0.85)).coerceIn(550.0, sr * 0.44)
-        val lpAlpha = (1.0 - exp(-2.0 * PI * tonedCutoff / sr)).toFloat().coerceIn(0.05f, 0.99f)
-        val presence = if (abs(toneShift) < 0.05) 0f else (toneShift * 0.14).toFloat()
+        val baseCutoff = 820.0 + curvedVel * 8400.0 + normPitch * 2000.0
+        val softCutoffFactor = if (isSoft) 0.56 else 1.0
+        val tonedCutoff = (baseCutoff * softCutoffFactor * 2.0.pow(toneShift * 0.85)).coerceIn(480.0, sr * 0.43)
+        val lpAlpha = (1.0 - exp(-2.0 * PI * tonedCutoff / sr)).toFloat().coerceIn(0.04f, 0.98f)
+        val presence = if (abs(toneShift) < 0.05 || isSoft) 0f else (toneShift * 0.12).toFloat()
 
         // Soundboard left-to-right spatial curve (-0.55 bass -> +0.55 treble)
         val panNorm = ((normPitch - 0.45) * 1.15).toFloat().coerceIn(-0.62f, 0.62f)
@@ -477,6 +516,8 @@ class PianoAudioEngine(
                 ageSamples = 0L
                 keyDown = true
                 releasing = false
+                sostenutoLatched = false
+                softScale = softGain
                 this.hasDamper = hasDamper
                 releaseGain = 1.0f
                 this.damperReleaseMul = damperReleaseMul
@@ -572,19 +613,12 @@ class PianoAudioEngine(
             slot.partialAmps[i] = slot.partialAmps[i] / ampSum
         }
         slot.partialCount = activePartials
-        // Subtle natural acoustic string spread (-0.38 / +0.44 cents, avoiding electric chorus warble)
-        slot.detuneInc1 = (baseFreq * 2.0.pow(-0.38 / 1200.0)) / sr
-        slot.detuneInc2 = (baseFreq * 2.0.pow(0.44 / 1200.0)) / sr
-        slot.detunePhase1 = (clampedMidi * 0.29) % 1.0
-        slot.detunePhase2 = (clampedMidi * 0.61) % 1.0
-        slot.woodInc = (165.0 + normPitch * 145.0) / sr
-        slot.feltInc = (620.0 + normPitch * 420.0) / sr
-        slot.woodPhase = 0.0
-        slot.feltPhase = 0.0
         slot.hammerLp = 0f
+        slot.hammerLp2 = 0f
         slot.noiseSeed = (clampedMidi * 73856093) xor 0x5F3759DF
-        slot.hammerAmp = (0.095 + velNorm * 0.16).toFloat()
-        slot.hammerMul = exp(-150.0 / sr).toFloat()
+        // Soft damped felt noise thump only (no bright FM/sine ping!)
+        slot.hammerAmp = (0.055 + velNorm * 0.11).toFloat()
+        slot.hammerMul = exp(-210.0 / sr).toFloat()
         slot.hammerEnv = 1.0f
     }
 
@@ -593,7 +627,7 @@ class PianoAudioEngine(
             for (slot in voicePool) {
                 if (slot.active && slot.voiceId == voiceId && slot.keyDown) {
                     slot.keyDown = false
-                    if (!sustainPedalDown && slot.hasDamper) {
+                    if (!sustainPedalDown && !slot.sostenutoLatched && slot.hasDamper) {
                         slot.releasing = true
                     }
                 }
@@ -606,6 +640,7 @@ class PianoAudioEngine(
             for (slot in voicePool) {
                 if (slot.active) {
                     slot.keyDown = false
+                    slot.sostenutoLatched = false
                     slot.releasing = true
                 }
             }
@@ -618,11 +653,14 @@ class PianoAudioEngine(
         synchronized(voiceLock) {
             val slot = clickPool.firstOrNull { !it.active } ?: clickPool[0]
             slot.active = true
-            slot.freqInc = (if (accent) 1380.0 else 940.0) / sr
-            slot.amplitude = if (accent) 0.34f else 0.22f
-            slot.decayMul = exp(-72.0 / sr).toFloat()
-            slot.totalSamples = (sr * 0.050).toInt()
+            val f0 = if (accent) 1560.0 else 1040.0
+            slot.freqInc = f0 / sr
+            slot.overtoneInc = (f0 * 1.52) / sr
+            slot.amplitude = if (accent) 0.36f else 0.22f
+            slot.decayMul = exp(-145.0 / sr).toFloat()
+            slot.totalSamples = (sr * 0.028).toInt()
             slot.phase = 0.0
+            slot.overtonePhase = 0.0
             slot.env = 1.0f
             slot.samplePos = 0
         }
@@ -667,11 +705,12 @@ class PianoAudioEngine(
 
                     if (v.isSampleVoice) {
                         val pcm = v.sampleData
-                        if (pcm == null || v.samplePos >= (pcm.size - 2)) {
+                        val pos = v.samplePos
+                        if (pcm == null || pcm.size < 2 || pos.isNaN() || pos < 0.0 || pos >= (pcm.size - 2)) {
                             stillPlaying = false
                         } else {
-                            val idx0 = v.samplePos.toInt()
-                            val frac = (v.samplePos - idx0).toFloat()
+                            val idx0 = pos.toInt().coerceIn(0, pcm.size - 2)
+                            val frac = (pos - idx0).toFloat().coerceIn(0f, 1f)
                             val s0 = pcm[idx0]
                             val s1 = pcm[idx0 + 1]
                             val interp = s0 + (s1 - s0) * frac
@@ -679,7 +718,7 @@ class PianoAudioEngine(
                             val attack = if (age < v.attackSamples) (age + 1).toFloat() / v.attackSamples else 1.0f
                             val env = attack * v.releaseGain * v.amplitude
                             rawSample = interp * env
-                            v.samplePos += v.basePitchRatio * bendFactor
+                            v.samplePos = pos + v.basePitchRatio * bendFactor
 
                             if (v.releasing && v.releaseGain < 0.0005f) {
                                 stillPlaying = false
@@ -702,26 +741,14 @@ class PianoAudioEngine(
                                 v.partialPhases[p] += v.partialIncs[p] * bendFactor
                                 if (v.partialPhases[p] >= 1.0) v.partialPhases[p] -= 1.0
                             }
-                            if (v.midi >= 38) {
-                                val chorusSig = (fastSin(v.detunePhase1) + fastSin(v.detunePhase2)) * 0.16f
-                                stringSample = stringSample * 0.84f + chorusSig * v.promptEnv
-                                v.detunePhase1 += v.detuneInc1 * bendFactor
-                                if (v.detunePhase1 >= 1.0) v.detunePhase1 -= 1.0
-                                v.detunePhase2 += v.detuneInc2 * bendFactor
-                                if (v.detunePhase2 >= 1.0) v.detunePhase2 -= 1.0
-                            }
                             var transient = 0f
                             if (age < transientCutoffSamples) {
                                 v.noiseSeed = (v.noiseSeed * 1664525 + 1013904223)
                                 val white = ((v.noiseSeed ushr 16) and 0xFFFF) / 32768.0f - 1.0f
-                                v.hammerLp += 0.18f * (white - v.hammerLp)
-                                val wood = fastSin(v.woodPhase)
-                                val felt = fastSin(v.feltPhase)
-                                v.woodPhase += v.woodInc
-                                if (v.woodPhase >= 1.0) v.woodPhase -= 1.0
-                                v.feltPhase += v.feltInc
-                                if (v.feltPhase >= 1.0) v.feltPhase -= 1.0
-                                transient = (wood * 0.52f + felt * 0.24f + v.hammerLp * 0.24f) * v.hammerAmp * v.hammerEnv
+                                // 2-pole heavily damped felt impact thump (purely acoustic, zero electronic zing)
+                                v.hammerLp += 0.14f * (white - v.hammerLp)
+                                v.hammerLp2 += 0.10f * (v.hammerLp - v.hammerLp2)
+                                transient = v.hammerLp2 * v.hammerAmp * v.hammerEnv
                                 v.hammerEnv *= v.hammerMul
                             }
                             rawSample = (stringSample * masterEnv + transient) * v.amplitude
@@ -752,18 +779,21 @@ class PianoAudioEngine(
                     mixR += shaped * gR
                 }
 
-                // Mix metronome clicks
+                // Mix crisp acoustic woodblock metronome clicks
                 for (c in clickPool) {
                     if (!c.active) continue
                     if (c.samplePos >= c.totalSamples) {
                         c.active = false
                     } else {
-                        val s = fastSin(c.phase) * c.amplitude * c.env
+                        val s = (fastSin(c.phase) * 0.78f + fastSin(c.overtonePhase) * 0.22f) *
+                            c.amplitude * c.env
                         mixL += s
                         mixR += s
                         c.env *= c.decayMul
                         c.phase += c.freqInc
                         if (c.phase >= 1.0) c.phase -= 1.0
+                        c.overtonePhase += c.overtoneInc
+                        if (c.overtonePhase >= 1.0) c.overtonePhase -= 1.0
                         c.samplePos++
                     }
                 }
@@ -800,7 +830,7 @@ class PianoAudioEngine(
         }.getOrDefault(-1)
         if (minBuf <= 0) return null
 
-        val bufferBytes = max(minBuf * 2, BUFFER_FRAMES * bytesPerFrame * 4)
+        val bufferBytes = max(minBuf, BUFFER_FRAMES * bytesPerFrame * 3)
         val track = runCatching {
             AudioTrack.Builder()
                 .setAudioAttributes(

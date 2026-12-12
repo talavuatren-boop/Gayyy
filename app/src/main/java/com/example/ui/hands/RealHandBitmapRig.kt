@@ -42,14 +42,24 @@ data class RealHandBitmapRig(
             }
         }
 
-        private fun buildRig(context: Context): RealHandBitmapRig? {
+        private fun buildRig(context: Context): RealHandBitmapRig? = runCatching {
+            val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeResource(context.resources, R.drawable.img_real_hand_right_1796999737301, boundsOpts)
+            val rawH = boundsOpts.outHeight.coerceAtLeast(1)
+            var sampleSz = 1
+            while (rawH / (sampleSz * 2) >= 768) {
+                sampleSz *= 2
+            }
+
             val opts = BitmapFactory.Options().apply {
                 inPreferredConfig = Bitmap.Config.ARGB_8888
-                inSampleSize = 1
+                inSampleSize = sampleSz
             }
-            val decoded = runCatching {
-                BitmapFactory.decodeResource(context.resources, R.drawable.img_real_hand_right_1796999737301, opts)
-            }.getOrNull() ?: return null
+            val decoded = BitmapFactory.decodeResource(
+                context.resources,
+                R.drawable.img_real_hand_right_1796999737301,
+                opts
+            ) ?: return@runCatching null
 
             // Downscale to crisp ~720px height so slicing & GPU upload are fast (~20ms) and razor-sharp
             val targetH = 768
@@ -63,11 +73,11 @@ data class RealHandBitmapRig(
                 decoded
             }
 
-            val w = src.width
-            val h = src.height
+            val w = src.width.coerceAtLeast(1)
+            val h = src.height.coerceAtLeast(1)
             val pixels = IntArray(w * h)
             src.getPixels(pixels, 0, w, 0, 0, w, h)
-            if (src != decoded) src.recycle()
+            src.recycle()
 
             // 1. Border-connected flood-fill to cleanly remove studio white background without touching nails
             val bgMask = BooleanArray(w * h)
@@ -86,7 +96,7 @@ data class RealHandBitmapRig(
             }
 
             fun enqueueIfWhite(idx: Int) {
-                if (!bgMask[idx] && isNearStudioWhite(pixels[idx])) {
+                if (idx in pixels.indices && tail < queue.size && !bgMask[idx] && isNearStudioWhite(pixels[idx])) {
                     bgMask[idx] = true
                     queue[tail++] = idx
                 }
@@ -292,7 +302,7 @@ data class RealHandBitmapRig(
                 botFade * leftFade
             }
 
-            return RealHandBitmapRig(
+            RealHandBitmapRig(
                 fullAspect = w.toFloat() / h.toFloat(),
                 palm = palmSprite,
                 fingerParts = mapOf(
@@ -304,6 +314,6 @@ data class RealHandBitmapRig(
                 ),
                 knuckleAnchorInFull = knuckles
             )
-        }
+        }.getOrNull()
     }
 }

@@ -9,58 +9,62 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 
 val DisplaySerifFont = FontFamily(
-    Font(R.font.cormorant_garamond, FontWeight.Normal),
-    Font(R.font.cormorant_garamond, FontWeight.SemiBold)
+    Font(R.font.playfair_display, FontWeight.Normal)
+)
+
+val ClassicTitleSerifFont = FontFamily(
+    Font(R.font.cormorant_garamond, FontWeight.Normal)
+)
+
+val BravuraMusicFont = FontFamily(
+    Font(R.font.bravura, FontWeight.Normal)
 )
 
 val StudioSansFont = FontFamily(
-    Font(R.font.plus_jakarta_sans, FontWeight.Normal),
-    Font(R.font.plus_jakarta_sans, FontWeight.Medium),
-    Font(R.font.plus_jakarta_sans, FontWeight.SemiBold),
-    Font(R.font.plus_jakarta_sans, FontWeight.Bold)
+    Font(R.font.plus_jakarta_sans, FontWeight.Normal)
 )
 
 val StudioMonoFont = FontFamily(
-    Font(R.font.jetbrains_mono, FontWeight.Normal),
-    Font(R.font.jetbrains_mono, FontWeight.Medium)
+    Font(R.font.jetbrains_mono, FontWeight.Normal)
 )
 
 val StudioTypography = Typography(
     displaySmall = TextStyle(
         fontFamily = DisplaySerifFont,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 34.sp,
-        lineHeight = 40.sp,
+        fontSize = 32.sp,
+        lineHeight = 38.sp,
         letterSpacing = (-0.25).sp
     ),
     headlineMedium = TextStyle(
         fontFamily = DisplaySerifFont,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 26.sp,
-        lineHeight = 32.sp
+        fontSize = 25.sp,
+        lineHeight = 31.sp
     ),
     headlineSmall = TextStyle(
         fontFamily = StudioSansFont,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = FontWeight.Bold,
         fontSize = 20.sp,
-        lineHeight = 26.sp
+        lineHeight = 26.sp,
+        letterSpacing = (-0.2).sp
     ),
     titleLarge = TextStyle(
         fontFamily = StudioSansFont,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = FontWeight.Bold,
         fontSize = 18.sp,
-        lineHeight = 24.sp
+        lineHeight = 24.sp,
+        letterSpacing = (-0.15).sp
     ),
     titleMedium = TextStyle(
         fontFamily = StudioSansFont,
         fontWeight = FontWeight.SemiBold,
         fontSize = 15.sp,
-        lineHeight = 20.sp,
-        letterSpacing = 0.1.sp
+        lineHeight = 20.sp
     ),
     titleSmall = TextStyle(
         fontFamily = StudioSansFont,
-        fontWeight = FontWeight.Medium,
+        fontWeight = FontWeight.SemiBold,
         fontSize = 13.sp,
         lineHeight = 18.sp
     ),
@@ -86,15 +90,14 @@ val StudioTypography = Typography(
         fontFamily = StudioSansFont,
         fontWeight = FontWeight.SemiBold,
         fontSize = 13.sp,
-        lineHeight = 18.sp,
-        letterSpacing = 0.2.sp
+        lineHeight = 18.sp
     ),
     labelMedium = TextStyle(
         fontFamily = StudioMonoFont,
         fontWeight = FontWeight.Medium,
         fontSize = 11.sp,
         lineHeight = 14.sp,
-        letterSpacing = 0.4.sp
+        letterSpacing = 0.25.sp
     ),
     labelSmall = TextStyle(
         fontFamily = StudioMonoFont,

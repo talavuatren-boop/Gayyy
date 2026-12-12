@@ -51,6 +51,7 @@ class MidiInputController(
         private var runningStatus = 0
 
         override fun onSend(msg: ByteArray, offset: Int, count: Int, timestamp: Long) {
+            if (offset < 0 || count <= 0 || offset >= msg.size) return
             var i = offset
             val end = (offset + count).coerceAtMost(msg.size)
             while (i < end) {
@@ -118,8 +119,10 @@ class MidiInputController(
             }
             0xB0 -> {
                 when (d1) {
-                    64 -> playbackEngine.setSustainPedal(d2 >= 64) // CC64 Damper Pedal
-                    123, 120 -> playbackEngine.releaseAllExternalMidiNotes() // All Notes / Sound Off
+                    64 -> playbackEngine.setSustainPedal(d2 >= 64)   // CC64 Damper / Sustain
+                    66 -> playbackEngine.setSostenutoPedal(d2 >= 64) // CC66 Sostenuto
+                    67 -> playbackEngine.setSoftPedal(d2 >= 64)      // CC67 Soft / Una Corda
+                    123, 120 -> playbackEngine.releaseAllExternalMidiNotes()
                 }
             }
             0xE0 -> {

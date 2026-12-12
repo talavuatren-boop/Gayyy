@@ -64,7 +64,7 @@ class ScoreRepository(
                 keyLabel = "A Minor",
                 timeLabel = "3/8",
                 tempoBpm = 72,
-                measureCount = 25,
+                measureCount = 84,
                 sourceFormat = ScoreFormat.MUSIC_XML.name,
                 storageType = "ASSET",
                 storagePath = "scores/fur_elise.musicxml",
@@ -75,6 +75,25 @@ class ScoreRepository(
                 createdAt = now - 60_000
             ),
             ScoreEntity(
+                id = "beethoven_sonata_ab_op26",
+                title = "Piano Sonata No. 12 in A-flat Major, Op. 26",
+                composer = "Ludwig van Beethoven",
+                genre = "Classical",
+                difficulty = "Intermediate",
+                keyLabel = "Ab Major",
+                timeLabel = "3/8",
+                tempoBpm = 68,
+                measureCount = 34,
+                sourceFormat = ScoreFormat.MUSIC_XML.name,
+                storageType = "ASSET",
+                storagePath = "scores/sonata_ab_op26.musicxml",
+                isFavorite = true,
+                isPersonal = false,
+                isPublicDomain = true,
+                lastOpenedAt = now - 12_000,
+                createdAt = now - 58_000
+            ),
+            ScoreEntity(
                 id = "pachelbel_canon_ab",
                 title = "Canon in A-flat Major",
                 composer = "Johann Pachelbel (arr. in Ab Major)",
@@ -83,7 +102,7 @@ class ScoreRepository(
                 keyLabel = "Ab Major",
                 timeLabel = "4/4",
                 tempoBpm = 74,
-                measureCount = 28,
+                measureCount = 32,
                 sourceFormat = ScoreFormat.MUSIC_XML.name,
                 storageType = "ASSET",
                 storagePath = "scores/canon_in_ab_major.musicxml",
@@ -102,7 +121,7 @@ class ScoreRepository(
                 keyLabel = "C# Minor",
                 timeLabel = "4/4",
                 tempoBpm = 58,
-                measureCount = 20,
+                measureCount = 36,
                 sourceFormat = ScoreFormat.MUSIC_XML.name,
                 storageType = "ASSET",
                 storagePath = "scores/moonlight_sonata.musicxml",
@@ -121,7 +140,7 @@ class ScoreRepository(
                 keyLabel = "D Major",
                 timeLabel = "3/4",
                 tempoBpm = 76,
-                measureCount = 20,
+                measureCount = 39,
                 sourceFormat = ScoreFormat.MUSIC_XML.name,
                 storageType = "ASSET",
                 storagePath = "scores/gymnopedie_1.musicxml",
@@ -140,7 +159,7 @@ class ScoreRepository(
                 keyLabel = "G Major",
                 timeLabel = "3/4",
                 tempoBpm = 112,
-                measureCount = 16,
+                measureCount = 32,
                 sourceFormat = ScoreFormat.MUSIC_XML.name,
                 storageType = "ASSET",
                 storagePath = "scores/minuet_in_g.musicxml",
@@ -159,7 +178,7 @@ class ScoreRepository(
                 keyLabel = "D Major",
                 timeLabel = "4/4",
                 tempoBpm = 76,
-                measureCount = 24,
+                measureCount = 32,
                 sourceFormat = ScoreFormat.MUSIC_XML.name,
                 storageType = "ASSET",
                 storagePath = "scores/canon_in_d.musicxml",
@@ -334,8 +353,22 @@ class ScoreRepository(
     suspend fun importDocumentFromUri(uri: Uri): ScoreEntity = withContext(Dispatchers.IO) {
         val fileName = resolveFileName(uri) ?: "imported_score"
         val mime = context.contentResolver.getType(uri).orEmpty().lowercase()
-        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            ?: throw IllegalStateException("Unable to read selected file")
+        val maxBytes = 48 * 1024 * 1024
+        val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(16 * 1024)
+            var total = 0
+            while (true) {
+                val read = input.read(buf)
+                if (read < 0) break
+                total += read
+                if (total > maxBytes) {
+                    throw IllegalArgumentException("File exceeds maximum 48 MB import size.")
+                }
+                out.write(buf, 0, read)
+            }
+            out.toByteArray()
+        } ?: throw IllegalStateException("Unable to read selected file")
         importBytes(bytes = bytes, fileName = fileName, mime = mime)
     }
 
@@ -346,6 +379,9 @@ class ScoreRepository(
         customComposer: String? = null,
         customGenre: String? = null
     ): ScoreEntity = withContext(Dispatchers.IO) {
+        if (bytes.size > 48 * 1024 * 1024) {
+            throw IllegalArgumentException("Downloaded file exceeds maximum 48 MB import size.")
+        }
         importBytes(
             bytes = bytes,
             fileName = fileName,
@@ -357,7 +393,7 @@ class ScoreRepository(
     }
 
     suspend fun exportScoreToPdfBytes(doc: ScoreDocument): ByteArray = withContext(Dispatchers.IO) {
-        ScorePdfExporter.exportToPdfBytes(doc)
+        ScorePdfExporter.exportToPdfBytes(doc, context)
     }
 
     private suspend fun importBytes(
@@ -369,6 +405,7 @@ class ScoreRepository(
         customGenre: String? = null
     ): ScoreEntity {
         if (bytes.isEmpty()) throw IllegalArgumentException("Selected file is empty")
+        if (bytes.size > 48 * 1024 * 1024) throw IllegalArgumentException("File exceeds 48 MB limit")
 
         val ext = fileName.substringAfterLast('.', "").lowercase()
         val id = "imp_${UUID.randomUUID().toString().take(8)}"

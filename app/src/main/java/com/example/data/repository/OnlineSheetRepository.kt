@@ -170,7 +170,7 @@ class OnlineSheetRepository {
 
             results.add(
                 OnlineSheetItem(
-                    id = "gh_${path.hashCode()}",
+                    id = "gh_${i}_${path.hashCode()}",
                     title = cleanTitle,
                     composer = composer,
                     genre = if (lower.contains("jazz")) "Piano Arrangements" else "Classical",

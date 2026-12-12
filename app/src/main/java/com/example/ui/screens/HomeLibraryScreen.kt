@@ -1,5 +1,12 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -88,10 +95,11 @@ fun HomeLibraryScreen(
             .fillMaxSize()
             .background(StudioBg)
     ) {
-        // Flat Desktop Notation Studio Library Toolbar
-        Surface(
-            color = StudioSurface,
-            border = BorderStroke(1.dp, StudioBorder)
+        // Sleek Obsidian Library Header
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(StudioSurface)
         ) {
             Column(
                 modifier = Modifier
@@ -106,40 +114,46 @@ fun HomeLibraryScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Sheet & PDF Library",
+                            text = "Repertoire & Sheets",
                             style = MaterialTheme.typography.titleLarge,
                             color = StudioTextPrimary,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "${scores.size} scores in library · MusicXML, MIDI & native multi-page PDF",
+                            text = "${scores.size} scores · MusicXML, MIDI & native PDF",
                             style = MaterialTheme.typography.bodySmall,
-                            color = StudioTextSecondary
+                            color = StudioTextMuted
                         )
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OutlinedButton(
+                        FilledTonalButton(
                             onClick = { showUrlImportDialog = true },
-                            border = BorderStroke(1.dp, StudioBorder),
-                            shape = RoundedCornerShape(6.dp),
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = StudioSurfaceElevated,
+                                contentColor = StudioTextPrimary
+                            ),
+                            shape = RoundedCornerShape(50),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                             modifier = Modifier.testTag("add_url_button")
                         ) {
-                            Icon(Icons.Outlined.Link, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Outlined.Link, contentDescription = null, modifier = Modifier.size(15.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("URL", style = MaterialTheme.typography.labelMedium)
+                            Text("URL", style = MaterialTheme.typography.labelSmall)
                         }
-                        OutlinedButton(
+                        FilledTonalButton(
                             onClick = onImportFileClick,
-                            border = BorderStroke(1.dp, StudioBorder),
-                            shape = RoundedCornerShape(6.dp),
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = StudioSurfaceElevated,
+                                contentColor = StudioTextPrimary
+                            ),
+                            shape = RoundedCornerShape(50),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                             modifier = Modifier.testTag("import_score_button")
                         ) {
-                            Icon(Icons.Outlined.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Outlined.UploadFile, contentDescription = null, modifier = Modifier.size(15.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("File", style = MaterialTheme.typography.labelMedium)
+                            Text("File", style = MaterialTheme.typography.labelSmall)
                         }
                         Button(
                             onClick = { showCreateDialog = true },
@@ -147,13 +161,13 @@ fun HomeLibraryScreen(
                                 containerColor = MuseBlue,
                                 contentColor = StudioTextPrimary
                             ),
-                            shape = RoundedCornerShape(6.dp),
+                            shape = RoundedCornerShape(50),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                             modifier = Modifier.testTag("new_blank_score_button")
                         ) {
-                            Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("New", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                            Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(3.dp))
+                            Text("New", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -164,11 +178,13 @@ fun HomeLibraryScreen(
                         FilterChip(
                             selected = selected,
                             onClick = { activeTab = tab },
+                            shape = RoundedCornerShape(50),
+                            border = null,
                             leadingIcon = {
                                 Icon(
                                     imageVector = if (tab == LibrarySourceTab.LOCAL) Icons.Outlined.Folder else Icons.Outlined.Public,
                                     contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(15.dp)
                                 )
                             },
                             label = {
@@ -178,7 +194,8 @@ fun HomeLibraryScreen(
                                 )
                             },
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MuseBlueContainer,
+                                containerColor = StudioSurfaceElevated,
+                                selectedContainerColor = MuseBlue.copy(alpha = 0.22f),
                                 selectedLabelColor = MuseBlueBright,
                                 selectedLeadingIconColor = MuseBlueBright
                             ),
@@ -187,11 +204,22 @@ fun HomeLibraryScreen(
                     }
                 }
             }
+            HorizontalDivider(thickness = 0.6.dp, color = StudioBorder.copy(alpha = 0.55f))
         }
 
-        if (activeTab == LibrarySourceTab.LOCAL) {
+        AnimatedContent(
+            targetState = activeTab,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            transitionSpec = {
+                val forward = targetState.ordinal >= initialState.ordinal
+                (fadeIn(tween(220)) + slideInHorizontally(tween(260)) { fullW -> if (forward) fullW / 8 else -fullW / 8 }) togetherWith
+                    (fadeOut(tween(180)) + slideOutHorizontally(tween(220)) { fullW -> if (forward) -fullW / 10 else fullW / 10 })
+            },
+            label = "librarySourceSwitch"
+        ) { currentTab ->
+        if (currentTab == LibrarySourceTab.LOCAL) {
             LazyColumn(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
+                modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -249,7 +277,7 @@ fun HomeLibraryScreen(
                                 }
                             },
                             singleLine = true,
-                            shape = RoundedCornerShape(6.dp),
+                            shape = RoundedCornerShape(14.dp),
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = MuseBlue,
                                 unfocusedBorderColor = StudioBorder,
@@ -323,7 +351,9 @@ fun HomeLibraryScreen(
                             onOpenInPlayer = { onOpenInPlayer(score) },
                             onToggleFavorite = { onToggleFavorite(score) },
                             onDeletePersonal = { onDeletePersonal(score) },
-                            modifier = Modifier.padding(horizontal = 16.dp)
+                            modifier = Modifier
+                                .padding(horizontal = 16.dp)
+                                .animateItem()
                         )
                     }
                 }
@@ -335,15 +365,14 @@ fun HomeLibraryScreen(
         } else {
             // Online Public-Domain Archive (Mutopia Project PDFs + GitHub musetrainer MusicXML/MIDI + Direct URL import)
             LazyColumn(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
+                modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 item {
                     Surface(
                         color = StudioSurface,
-                        border = BorderStroke(1.dp, StudioBorder),
-                        shape = RoundedCornerShape(8.dp)
+                        shape = RoundedCornerShape(20.dp)
                     ) {
                         Column(
                             modifier = Modifier.fillMaxWidth().padding(12.dp),
@@ -381,7 +410,7 @@ fun HomeLibraryScreen(
                                     }
                                     OutlinedButton(
                                         onClick = { showUrlImportDialog = true },
-                                        shape = RoundedCornerShape(6.dp),
+                                        shape = RoundedCornerShape(12.dp),
                                         border = BorderStroke(1.dp, MuseBlue),
                                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                                     ) {
@@ -405,7 +434,7 @@ fun HomeLibraryScreen(
                                     }
                                 },
                                 singleLine = true,
-                                shape = RoundedCornerShape(6.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier.fillMaxWidth().testTag("online_search_input")
                             )
 
@@ -426,9 +455,9 @@ fun HomeLibraryScreen(
 
                             if (onlineCatalog.error != null) {
                                 Text(
-                                    text = "Live index note: ${onlineCatalog.error}",
+                                    text = "Live index offline — Mutopia catalog & Paste URL remain ready.",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = StudioError
+                                    color = ChampagneGoldBright
                                 )
                             }
                         }
@@ -445,6 +474,7 @@ fun HomeLibraryScreen(
                     )
                 }
             }
+        }
         }
     }
 
@@ -478,8 +508,7 @@ private fun OnlineSheetCard(
 ) {
     Surface(
         color = StudioSurface,
-        border = BorderStroke(1.dp, StudioBorder),
-        shape = RoundedCornerShape(8.dp),
+        shape = RoundedCornerShape(18.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -495,7 +524,7 @@ private fun OnlineSheetCard(
                     OnlineItemFormat.MUSIC_XML -> MuseBlueContainer
                     OnlineItemFormat.MIDI -> ChampagneGoldContainer
                 },
-                shape = RoundedCornerShape(6.dp),
+                shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.size(44.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
@@ -540,7 +569,7 @@ private fun OnlineSheetCard(
             Button(
                 onClick = onDownloadAndAdd,
                 enabled = !busy,
-                shape = RoundedCornerShape(6.dp),
+                shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MuseBlue,
                     contentColor = StudioTextPrimary
@@ -575,28 +604,25 @@ private fun MuseScoreCard(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(18.dp))
             .clickable { onOpenInStudio() }
             .testTag("score_card_${score.id}"),
         color = if (isActive) StudioSurfaceElevated else StudioSurface,
-        border = BorderStroke(
-            width = if (isActive) 1.5.dp else 1.dp,
-            color = if (isActive) MuseBlue else StudioBorder
-        ),
-        shape = RoundedCornerShape(8.dp)
+        border = if (isActive) BorderStroke(1.2.dp, MuseBlue.copy(alpha = 0.72f)) else null,
+        shape = RoundedCornerShape(18.dp)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp),
+                .padding(14.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Surface(
                 color = if (isNotation || isPdf) MusicPaper else StudioSurfaceHighest,
-                border = BorderStroke(1.dp, if (isNotation || isPdf) MusicPaperBorder else StudioBorder),
-                shape = RoundedCornerShape(4.dp),
-                modifier = Modifier.size(width = 46.dp, height = 60.dp)
+                border = BorderStroke(0.6.dp, if (isNotation || isPdf) MusicPaperBorder else StudioBorder),
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.size(width = 46.dp, height = 62.dp)
             ) {
                 Column(
                     modifier = Modifier
@@ -709,7 +735,7 @@ private fun MuseScoreCard(
                 ) {
                     OutlinedButton(
                         onClick = onOpenInStudio,
-                        shape = RoundedCornerShape(6.dp),
+                        shape = RoundedCornerShape(12.dp),
                         border = BorderStroke(1.dp, StudioBorder),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                         modifier = Modifier.weight(1f).height(34.dp)
@@ -729,7 +755,7 @@ private fun MuseScoreCard(
                                 containerColor = MuseBlue,
                                 contentColor = StudioTextPrimary
                             ),
-                            shape = RoundedCornerShape(6.dp),
+                            shape = RoundedCornerShape(12.dp),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                             modifier = Modifier.weight(1f).height(34.dp)
                         ) {
@@ -746,13 +772,13 @@ private fun MuseScoreCard(
 
 @Composable
 private fun MetadataTag(text: String, bg: Color, fg: Color) {
-    Surface(color = bg, shape = RoundedCornerShape(4.dp)) {
+    Surface(color = bg, shape = RoundedCornerShape(50)) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelSmall,
             color = fg,
             maxLines = 1,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
         )
     }
 }
@@ -769,7 +795,7 @@ private fun LibraryEmptyStateCard(
             .padding(horizontal = 16.dp),
         color = StudioSurface,
         border = BorderStroke(1.dp, StudioBorder),
-        shape = RoundedCornerShape(8.dp)
+        shape = RoundedCornerShape(18.dp)
     ) {
         Column(
             modifier = Modifier.padding(22.dp),
@@ -798,12 +824,12 @@ private fun LibraryEmptyStateCard(
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(
                     onClick = onImportFileClick,
-                    shape = RoundedCornerShape(6.dp),
+                    shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = MuseBlue, contentColor = StudioTextPrimary)
                 ) {
                     Text("Import File")
                 }
-                OutlinedButton(onClick = onResetFilters, shape = RoundedCornerShape(6.dp)) {
+                OutlinedButton(onClick = onResetFilters, shape = RoundedCornerShape(12.dp)) {
                     Text("Show All")
                 }
             }
@@ -816,8 +842,7 @@ private fun PublicDomainNoticeFooter(modifier: Modifier = Modifier) {
     Surface(
         modifier = modifier.fillMaxWidth(),
         color = StudioSurface,
-        border = BorderStroke(1.dp, StudioBorder),
-        shape = RoundedCornerShape(8.dp)
+        shape = RoundedCornerShape(18.dp)
     ) {
         Row(
             modifier = Modifier.padding(12.dp),

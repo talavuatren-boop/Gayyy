@@ -56,8 +56,7 @@ fun AiMusicLabScreen(
         item {
             Surface(
                 color = StudioSurface,
-                border = BorderStroke(1.dp, StudioBorder),
-                shape = RoundedCornerShape(8.dp)
+                shape = RoundedCornerShape(20.dp)
             ) {
                 Column(
                     modifier = Modifier
@@ -83,7 +82,7 @@ fun AiMusicLabScreen(
                         }
                         Button(
                             onClick = onImportAudioClick,
-                            shape = RoundedCornerShape(6.dp),
+                            shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = MuseBlue, contentColor = StudioTextPrimary),
                             modifier = Modifier.testTag("import_audio_lab_button")
                         ) {
@@ -103,7 +102,7 @@ fun AiMusicLabScreen(
                         Surface(
                             color = StudioSurfaceElevated,
                             border = BorderStroke(1.dp, StudioBorder),
-                            shape = RoundedCornerShape(6.dp)
+                            shape = RoundedCornerShape(12.dp)
                         ) {
                             Row(
                                 modifier = Modifier
@@ -188,8 +187,7 @@ private fun BackendIntegrationCard(
 ) {
     Surface(
         color = StudioSurface,
-        border = BorderStroke(1.dp, StudioBorder),
-        shape = RoundedCornerShape(8.dp)
+        shape = RoundedCornerShape(20.dp)
     ) {
         Column(
             modifier = Modifier
@@ -216,13 +214,13 @@ private fun BackendIntegrationCard(
                 Surface(
                     color = if (isConfigured) StudioSuccess.copy(alpha = 0.2f) else StudioSurfaceHighest,
                     border = BorderStroke(1.dp, if (isConfigured) StudioSuccess else StudioBorder),
-                    shape = RoundedCornerShape(4.dp)
+                    shape = RoundedCornerShape(50)
                 ) {
                     Text(
                         text = if (isConfigured) "Connected" else "Offline",
                         style = MaterialTheme.typography.labelSmall,
                         color = if (isConfigured) StudioSuccess else StudioTextSecondary,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
                     )
                 }
             }

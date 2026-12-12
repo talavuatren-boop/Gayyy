@@ -512,6 +512,58 @@ class PianoStudioViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
+    fun stampPedalOnMeasure(
+        measureIndex: Int,
+        beatInMeasure: Double,
+        pedalType: PedalType,
+        isDown: Boolean
+    ) {
+        updateActiveNotation { doc ->
+            val tl = doc.measureTimelines.getOrNull(measureIndex) ?: return@updateActiveNotation doc
+            val beatGlobal = snapBeat(tl.startBeatGlobal + beatInMeasure.coerceIn(0.0, tl.durationBeats))
+            val existing = doc.pedalEvents.filterNot {
+                it.pedalType == pedalType && kotlin.math.abs(it.beatGlobal - beatGlobal) < 0.12
+            }
+            val updated = (existing + PedalEvent(beatGlobal = beatGlobal, isDown = isDown, pedalType = pedalType))
+                .sortedWith(compareBy({ it.beatGlobal }, { if (it.isDown) 1 else 0 }))
+            doc.copy(pedalEvents = updated)
+        }
+    }
+
+    fun applyFullPedalToWholeScore() {
+        val current = _activeContent.value as? LoadedScoreContent.Notation ?: return
+        val newEnabled = !playbackState.value.fullPedalPiece
+        playbackEngine.setFullPedalPiece(newEnabled)
+        if (newEnabled) {
+            val endBeat = (current.score.totalBeats - 0.25).coerceAtLeast(1.0)
+            val hasFullMark = current.score.pedalEvents.any {
+                it.pedalType == PedalType.SUSTAIN && it.isDown && it.beatGlobal <= 0.1
+            }
+            if (!hasFullMark) {
+                updateActiveNotation { doc ->
+                    val cleaned = doc.pedalEvents.filterNot { it.pedalType == PedalType.SUSTAIN }
+                    doc.copy(
+                        pedalEvents = (cleaned + listOf(
+                            PedalEvent(0.0, isDown = true, pedalType = PedalType.SUSTAIN),
+                            PedalEvent(endBeat, isDown = false, pedalType = PedalType.SUSTAIN)
+                        )).sortedBy { it.beatGlobal }
+                    )
+                }
+            }
+            _statusMessage.value = "Full Pedal nguyên bài: BẬT (Ped. → *)"
+        } else {
+            _statusMessage.value = "Full Pedal nguyên bài: TẮT"
+        }
+    }
+
+    fun clearPedalsFromScore() {
+        playbackEngine.setFullPedalPiece(false)
+        updateActiveNotation { doc ->
+            doc.copy(pedalEvents = emptyList())
+        }
+        _statusMessage.value = "Cleared pedal markings from score"
+    }
+
     // --- AI Music Lab Local Audio Inspection ---
 
     fun importAudioForInspection(uri: Uri) {
@@ -574,11 +626,19 @@ class PianoStudioViewModel(application: Application) : AndroidViewModel(applicat
                     setOnCompletionListener {
                         _audioImportInfo.update { it?.copy(isPlayingPreview = false) }
                     }
+                    setOnErrorListener { mp, _, _ ->
+                        runCatching { mp.release() }
+                        previewPlayer = null
+                        _audioImportInfo.update { it?.copy(isPlayingPreview = false) }
+                        true
+                    }
                     prepare()
                     start()
                 }
                 _audioImportInfo.value = info.copy(isPlayingPreview = true)
             }.onFailure {
+                runCatching { previewPlayer?.release() }
+                previewPlayer = null
                 _statusMessage.value = "Audio preview failed: ${it.message}"
             }
         }

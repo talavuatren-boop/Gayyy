@@ -46,7 +46,7 @@ object MidiCodec {
         var titleFromTrack: String? = null
 
         val rawNotes = mutableListOf<RawMidiNote>()
-        val rawPedalTicks = mutableListOf<Pair<Long, Boolean>>()
+        val rawPedalTicks = mutableListOf<Triple<Long, Boolean, PedalType>>()
 
         for (trackIdx in 0 until numTracks) {
             if (buf.remaining() < 8) break
@@ -76,7 +76,7 @@ object MidiCodec {
                     // Meta event
                     if (buf.position() >= trackEnd) break
                     val metaType = buf.get().toInt() and 0xFF
-                    val len = readVlq(buf).coerceAtMost(trackEnd - buf.position())
+                    val len = readVlq(buf).coerceIn(0, (trackEnd - buf.position()).coerceAtLeast(0))
                     val data = ByteArray(len).also { buf.get(it) }
                     when (metaType) {
                         0x03 -> {
@@ -111,7 +111,7 @@ object MidiCodec {
                         }
                     }
                 } else if (status == 0xF0 || status == 0xF7) {
-                    val len = readVlq(buf).coerceAtMost(trackEnd - buf.position())
+                    val len = readVlq(buf).coerceIn(0, (trackEnd - buf.position()).coerceAtLeast(0))
                     buf.position(buf.position() + len)
                 } else {
                     val eventType = status and 0xF0
@@ -137,9 +137,12 @@ object MidiCodec {
                                         )
                                     )
                                 }
-                            } else if (eventType == 0xB0 && d1 == 64) {
-                                // CC64 Damper / Sustain Pedal
-                                rawPedalTicks.add(tick to (d2 >= 64))
+                            } else if (eventType == 0xB0) {
+                                when (d1) {
+                                    64 -> rawPedalTicks.add(Triple(tick, d2 >= 64, PedalType.SUSTAIN))
+                                    66 -> rawPedalTicks.add(Triple(tick, d2 >= 64, PedalType.SOSTENUTO))
+                                    67 -> rawPedalTicks.add(Triple(tick, d2 >= 64, PedalType.UNA_CORDA))
+                                }
                             }
                         }
                         0xC0, 0xD0 -> {
@@ -157,7 +160,7 @@ object MidiCodec {
         val totalBeats = if (rawNotes.isEmpty()) 4.0 else {
             rawNotes.maxOf { it.endTick.toDouble() / ppq }
         }
-        val numMeasures = ((totalBeats / measureQuarterBeats) + 0.999).toInt().coerceAtLeast(1)
+        val numMeasures = ((totalBeats / measureQuarterBeats) + 0.999).toInt().coerceIn(1, 2000)
 
         // Heuristic: if Format 1 has multiple non-empty note tracks, map first note track to RIGHT, second to LEFT
         val noteTracks = rawNotes.map { it.trackIndex }.distinct().sorted()
@@ -223,7 +226,13 @@ object MidiCodec {
 
         val parsedPedals = rawPedalTicks
             .sortedBy { it.first }
-            .map { (t, down) -> PedalEvent(beatGlobal = (t.toDouble() / ppq).coerceAtLeast(0.0), isDown = down) }
+            .map { (t, down, pType) ->
+                PedalEvent(
+                    beatGlobal = (t.toDouble() / ppq).coerceAtLeast(0.0),
+                    isDown = down,
+                    pedalType = pType
+                )
+            }
 
         return ScoreDocument(
             id = scoreId,
@@ -352,7 +361,7 @@ object MidiCodec {
         }
         pedalEvents.forEach { ped ->
             val tick = (ped.beatGlobal * ppq).roundToInt().toLong().coerceAtLeast(0L)
-            msgs.add(MidiMsg(tick, 0xB0 or channel, 64, if (ped.isDown) 127 else 0))
+            msgs.add(MidiMsg(tick, 0xB0 or channel, ped.pedalType.ccNumber, if (ped.isDown) 127 else 0))
         }
         msgs.sortWith(compareBy({ it.tick }, { if ((it.status and 0xF0) == 0x80) 0 else 1 }))
 

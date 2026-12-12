@@ -9,13 +9,20 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.ByteOrder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -42,9 +49,10 @@ data class ZoneMatch(
 
 /**
  * Asynchronous multisample manager for the CC-BY 3.0 Salamander Concert Grand Piano (Yamaha C5).
- * Downloads & caches 30 minor-third multisamples across A0..C8 into app-private storage,
- * decodes them via Android MediaExtractor + MediaCodec into 44.1 kHz float PCM buffers,
- * trims MP3 encoder delay for 0ms attack response, and balances per-zone loudness.
+ * Downloads 30 minor-third multisamples across A0..C8 into app-private storage, decodes them
+ * sequentially through a single guarded MediaCodec instance into 44.1 kHz PCM (persisted as
+ * .pcm16 cache so subsequent launches skip MediaCodec entirely), trims MP3 encoder delay for
+ * 0ms attack response, and balances per-zone loudness.
  */
 class SalamanderSampleBank(
     private val appContext: Context? = null
@@ -77,6 +85,9 @@ class SalamanderSampleBank(
     private val _loadState = MutableStateFlow<SampleLoadState>(SampleLoadState.Idle)
     val loadState: StateFlow<SampleLoadState> = _loadState.asStateFlow()
 
+    // Serialize MediaCodec usage to prevent ResourceManager reclamation on emulators/low-codec devices
+    private val decodeMutex = Mutex()
+
     private var loadJob: Job? = null
 
     val loadedZoneCount: Int get() = zones.size
@@ -98,37 +109,62 @@ class SalamanderSampleBank(
 
             _loadState.value = SampleLoadState.Loading(completed.get(), total, "Initializing sample cache...")
 
-            // Limit concurrency to 4 workers to keep CPU & network smooth
+            // Download up to 4 MP3s concurrently, while MediaCodec decoding stays strictly serialized via decodeMutex
             val dispatcher = Dispatchers.IO.limitedParallelism(4)
             val jobs = SALAMANDER_ZONES.map { (midi, name) ->
                 async(dispatcher) {
                     if (zones.containsKey(midi)) return@async
-                    val localFile = File(cacheDir, "$name.mp3")
-                    val downloaded = if (localFile.exists() && localFile.length() > 2048L) {
-                        true
-                    } else {
-                        downloadZoneWithFallback(name, localFile)
-                    }
-                    if (!downloaded) {
-                        failed.incrementAndGet()
-                        return@async
-                    }
+                    try {
+                        val pcmCacheFile = File(cacheDir, "$name.pcm16")
+                        val cachedPcm = readPcm16Cache(pcmCacheFile)
+                        if (cachedPcm != null && cachedPcm.size >= 2048) {
+                            zones[midi] = SampleZone(
+                                rootMidi = midi,
+                                noteName = name,
+                                samples = cachedPcm,
+                                sampleRate = TARGET_SAMPLE_RATE
+                            )
+                            val doneCount = completed.incrementAndGet()
+                            _loadState.value = SampleLoadState.Loading(doneCount, total, name)
+                            return@async
+                        }
 
-                    val decoded = decodeMp3To44100Float(localFile)
-                    if (decoded == null || decoded.size < 2048) {
-                        runCatching { localFile.delete() }
-                        failed.incrementAndGet()
-                        return@async
-                    }
+                        val localFile = File(cacheDir, "$name.mp3")
+                        val downloaded = if (localFile.exists() && localFile.length() > 2048L) {
+                            true
+                        } else {
+                            downloadZoneWithFallback(name, localFile)
+                        }
+                        if (!downloaded) {
+                            failed.incrementAndGet()
+                            return@async
+                        }
 
-                    zones[midi] = SampleZone(
-                        rootMidi = midi,
-                        noteName = name,
-                        samples = decoded,
-                        sampleRate = TARGET_SAMPLE_RATE
-                    )
-                    val doneCount = completed.incrementAndGet()
-                    _loadState.value = SampleLoadState.Loading(doneCount, total, name)
+                        val decodeResult = decodeMp3SerializedWithRetry(localFile)
+                        val decoded = decodeResult.samples
+                        if (decoded == null || decoded.size < 2048) {
+                            if (decodeResult.deleteCorruptFile) {
+                                runCatching { localFile.delete() }
+                            }
+                            failed.incrementAndGet()
+                            return@async
+                        }
+
+                        writePcm16Cache(pcmCacheFile, decoded)
+                        zones[midi] = SampleZone(
+                            rootMidi = midi,
+                            noteName = name,
+                            samples = decoded,
+                            sampleRate = TARGET_SAMPLE_RATE
+                        )
+                        val doneCount = completed.incrementAndGet()
+                        _loadState.value = SampleLoadState.Loading(doneCount, total, name)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "Zone load failed for $name: ${t.message}")
+                        failed.incrementAndGet()
+                    }
                 }
             }
             jobs.awaitAll()
@@ -138,7 +174,7 @@ class SalamanderSampleBank(
                 _loadState.value = SampleLoadState.Error(
                     loadedCount = 0,
                     totalCount = total,
-                    message = "Unable to download Concert Grand samples (offline or blocked). Using acoustic fallback; tap Retry when online."
+                    message = "Unable to load Concert Grand samples. Using warm acoustic engine; tap Retry to reload."
                 )
             } else if (loadedNow < total / 2) {
                 _loadState.value = SampleLoadState.Error(
@@ -191,6 +227,43 @@ class SalamanderSampleBank(
         _loadState.value = SampleLoadState.Ready(zones.size, SALAMANDER_ZONES.size, "Test Grand")
     }
 
+    private data class DecodeResult(
+        val samples: FloatArray?,
+        val codecReclaimed: Boolean = false,
+        val deleteCorruptFile: Boolean = false
+    )
+
+    private fun readPcm16Cache(file: File): FloatArray? {
+        if (!file.exists() || file.length() < 4096L) return null
+        return runCatching {
+            val count = (file.length() / 2L).toInt()
+            if (count <= 0 || count > TARGET_SAMPLE_RATE * 10) return null
+            val out = FloatArray(count)
+            DataInputStream(BufferedInputStream(FileInputStream(file), 32768)).use { input ->
+                for (i in 0 until count) {
+                    out[i] = input.readShort() / 32767.0f
+                }
+            }
+            out
+        }.getOrNull()
+    }
+
+    private fun writePcm16Cache(file: File, samples: FloatArray) {
+        val tmp = File(file.parentFile, "${file.name}.tmp")
+        runCatching {
+            DataOutputStream(BufferedOutputStream(FileOutputStream(tmp), 32768)).use { out ->
+                for (s in samples) {
+                    val q = (s.coerceIn(-1f, 1f) * 32767.0f).toInt().toShort()
+                    out.writeShort(q.toInt())
+                }
+            }
+            if (file.exists()) file.delete()
+            tmp.renameTo(file)
+        }.onFailure {
+            runCatching { tmp.delete() }
+        }
+    }
+
     private fun downloadZoneWithFallback(noteName: String, dest: File): Boolean {
         val tmp = File(dest.parentFile, "$noteName.tmp")
         val altFlatName = noteName
@@ -228,9 +301,24 @@ class SalamanderSampleBank(
         return false
     }
 
-    private fun decodeMp3To44100Float(file: File): FloatArray? {
+    private suspend fun decodeMp3SerializedWithRetry(file: File): DecodeResult {
+        repeat(2) { attempt ->
+            val result = decodeMutex.withLock {
+                decodeMp3To44100Float(file)
+            }
+            if (result.samples != null || !result.codecReclaimed || attempt == 1) {
+                return result
+            }
+            // Brief backoff if ResourceManager reclaimed the codec instance
+            delay(140L)
+        }
+        return DecodeResult(samples = null, codecReclaimed = true, deleteCorruptFile = false)
+    }
+
+    private fun decodeMp3To44100Float(file: File): DecodeResult {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
+        var codecStarted = false
         try {
             extractor.setDataSource(file.absolutePath)
             var trackIndex = -1
@@ -244,16 +332,28 @@ class SalamanderSampleBank(
                     break
                 }
             }
-            if (trackIndex < 0 || trackFormat == null) return null
+            if (trackIndex < 0 || trackFormat == null) {
+                return DecodeResult(samples = null, deleteCorruptFile = true)
+            }
             extractor.selectTrack(trackIndex)
 
-            val mime = trackFormat.getString(MediaFormat.KEY_MIME) ?: return null
-            var srcRate = trackFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-            var srcChannels = trackFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+            val mime = trackFormat.getString(MediaFormat.KEY_MIME)
+                ?: return DecodeResult(samples = null, deleteCorruptFile = true)
+            var srcRate = if (trackFormat.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                trackFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+            } else {
+                TARGET_SAMPLE_RATE
+            }
+            var srcChannels = if (trackFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                trackFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+            } else {
+                2
+            }
 
             codec = MediaCodec.createDecoderByType(mime)
             codec.configure(trackFormat, null, null, 0)
             codec.start()
+            codecStarted = true
 
             val maxInputFrames = (srcRate * MAX_ZONE_SECONDS).toInt().coerceAtLeast(44100)
             val monoChunks = ArrayList<FloatArray>(32)
@@ -262,8 +362,9 @@ class SalamanderSampleBank(
             val info = MediaCodec.BufferInfo()
             var inputDone = false
             var outputDone = false
+            var idleSpins = 0
 
-            while (!outputDone && totalMonoFrames < maxInputFrames) {
+            while (!outputDone && totalMonoFrames < maxInputFrames && idleSpins < 450) {
                 if (!inputDone) {
                     val inIdx = codec.dequeueInputBuffer(10_000L)
                     if (inIdx >= 0) {
@@ -284,6 +385,7 @@ class SalamanderSampleBank(
                 val outIdx = codec.dequeueOutputBuffer(info, 10_000L)
                 when {
                     outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                        idleSpins = 0
                         val newFmt = codec.outputFormat
                         if (newFmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
                             srcRate = newFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
@@ -293,6 +395,7 @@ class SalamanderSampleBank(
                         }
                     }
                     outIdx >= 0 -> {
+                        idleSpins = 0
                         val outBuf = codec.getOutputBuffer(outIdx)
                         if (outBuf != null && info.size > 0) {
                             outBuf.position(info.offset)
@@ -301,30 +404,37 @@ class SalamanderSampleBank(
                             val shortCount = shortBuf.remaining()
                             val ch = srcChannels.coerceAtLeast(1)
                             val frames = shortCount / ch
-                            val chunk = FloatArray(frames)
-                            val tmpShorts = ShortArray(shortCount)
-                            shortBuf.get(tmpShorts)
+                            if (frames > 0) {
+                                val chunk = FloatArray(frames)
+                                val tmpShorts = ShortArray(shortCount)
+                                shortBuf.get(tmpShorts)
 
-                            for (f in 0 until frames) {
-                                var sum = 0f
-                                val base = f * ch
-                                for (c in 0 until ch) {
-                                    sum += tmpShorts[base + c] / 32768.0f
+                                for (f in 0 until frames) {
+                                    var sum = 0f
+                                    val base = f * ch
+                                    for (c in 0 until ch) {
+                                        sum += tmpShorts[base + c] / 32768.0f
+                                    }
+                                    chunk[f] = sum / ch
                                 }
-                                chunk[f] = sum / ch
+                                monoChunks.add(chunk)
+                                totalMonoFrames += frames
                             }
-                            monoChunks.add(chunk)
-                            totalMonoFrames += frames
                         }
                         codec.releaseOutputBuffer(outIdx, false)
                         if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
                             outputDone = true
                         }
                     }
+                    else -> {
+                        idleSpins++
+                    }
                 }
             }
 
-            if (totalMonoFrames == 0) return null
+            if (totalMonoFrames == 0) {
+                return DecodeResult(samples = null, codecReclaimed = idleSpins >= 450)
+            }
             val rawMono = FloatArray(totalMonoFrames)
             var offset = 0
             for (c in monoChunks) {
@@ -378,12 +488,20 @@ class SalamanderSampleBank(
                 }
                 trimmed[i] = s
             }
-            return trimmed
+            return DecodeResult(samples = trimmed)
+        } catch (e: MediaCodec.CodecException) {
+            Log.w(TAG, "MediaCodec reclaimed/failed for ${file.name}: ${e.diagnosticInfo}")
+            return DecodeResult(samples = null, codecReclaimed = true, deleteCorruptFile = false)
+        } catch (e: IllegalStateException) {
+            Log.w(TAG, "MediaCodec illegal state (reclaimed) for ${file.name}: ${e.message}")
+            return DecodeResult(samples = null, codecReclaimed = true, deleteCorruptFile = false)
         } catch (t: Throwable) {
             Log.w(TAG, "Decode failed for ${file.name}: ${t.message}")
-            return null
+            return DecodeResult(samples = null, codecReclaimed = false, deleteCorruptFile = false)
         } finally {
-            runCatching { codec?.stop() }
+            if (codecStarted) {
+                runCatching { codec?.stop() }
+            }
             runCatching { codec?.release() }
             runCatching { extractor.release() }
         }

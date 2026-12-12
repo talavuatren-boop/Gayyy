@@ -120,6 +120,18 @@ data class TimeSignature(
 
     val displayName: String
         get() = "$beats/$beatType"
+
+    val metronomeBeatsPerBar: Int
+        get() = when {
+            beatType == 8 && beats % 3 == 0 && beats >= 6 -> (beats / 3).coerceAtLeast(1)
+            else -> beats.coerceAtLeast(1)
+        }
+
+    val metronomeStepQuarterBeats: Double
+        get() = when {
+            beatType == 8 && beats % 3 == 0 && beats >= 6 -> 1.5
+            else -> 4.0 / beatType.coerceAtLeast(1)
+        }
 }
 
 data class Pitch(
@@ -250,9 +262,16 @@ data class MeasureTimeline(
     val keySignature: KeySignature
 )
 
+enum class PedalType(val ccNumber: Int, val label: String, val startMark: String, val stopMark: String) {
+    SUSTAIN(64, "Sustain", "Ped.", "*"),
+    SOSTENUTO(66, "Sostenuto", "Sost.", "*"),
+    UNA_CORDA(67, "Soft (Una Corda)", "una corda", "tre corde")
+}
+
 data class PedalEvent(
     val beatGlobal: Double,
-    val isDown: Boolean
+    val isDown: Boolean,
+    val pedalType: PedalType = PedalType.SUSTAIN
 )
 
 data class ScoreDocument(
@@ -314,7 +333,7 @@ data class ScoreDocument(
                         val pending = openTies[key]?.removeFirstOrNull()
                         if (pending != null) {
                             val merged = pending.copy(
-                                durationBeats = (globalStart + note.durationBeats) - pending.startBeatGlobal
+                                durationBeats = ((globalStart + note.durationBeats) - pending.startBeatGlobal).coerceAtLeast(0.125)
                             )
                             val idx = events.indexOfFirst { it.noteId == pending.noteId }
                             if (idx >= 0) events[idx] = merged
@@ -354,6 +373,27 @@ data class ScoreDocument(
         val idx = measureTimelines.indexOfLast { it.startBeatGlobal <= globalBeat + 1e-6 }
         return idx.coerceAtLeast(0)
     }
+
+    /**
+     * Maps a global quarter-note beat position onto the exact time-signature-aware metronome grid.
+     * Returns (globalTickIndex, beatIndexInMeasure) where beatIndexInMeasure == 0 is the downbeat.
+     */
+    fun metronomeTickAtBeat(globalBeat: Double): Pair<Int, Int> {
+        val timelines = measureTimelines
+        if (timelines.isEmpty()) return 0 to 0
+        val mIdx = measureIndexAtBeat(globalBeat)
+        var ticksBefore = 0
+        for (i in 0 until mIdx) {
+            ticksBefore += timelines[i].timeSignature.metronomeBeatsPerBar
+        }
+        val tl = timelines[mIdx]
+        val step = tl.timeSignature.metronomeStepQuarterBeats.coerceAtLeast(0.25)
+        val maxIdx = (tl.timeSignature.metronomeBeatsPerBar - 1).coerceAtLeast(0)
+        val beatInBar = kotlin.math.floor(((globalBeat - tl.startBeatGlobal) + 1e-6) / step)
+            .toInt()
+            .coerceIn(0, maxIdx)
+        return (ticksBefore + beatInBar) to beatInBar
+    }
 }
 
 fun isBlackMidiKey(midi: Int): Boolean {
@@ -369,4 +409,4 @@ fun midiNoteName(midi: Int): String {
     return "${names[midi.coerceIn(0, 127) % 12]}$octave"
 }
 
-fun snapBeat(beat: Double): Double = (beat * 16.0).roundToInt() / 16.0
+fun snapBeat(beat: Double): Double = (beat * 48.0).roundToInt() / 48.0

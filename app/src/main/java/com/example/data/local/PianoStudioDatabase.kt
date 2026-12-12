@@ -19,7 +19,7 @@ abstract class PianoStudioDatabase : RoomDatabase() {
                     context.applicationContext,
                     PianoStudioDatabase::class.java,
                     "piano_studio.db"
-                ).build().also { INSTANCE = it }
+                ).fallbackToDestructiveMigration(false).build().also { INSTANCE = it }
             }
         }
     }

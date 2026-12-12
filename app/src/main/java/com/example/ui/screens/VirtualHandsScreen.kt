@@ -15,6 +15,7 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.outlined.PanTool
 import androidx.compose.material.icons.outlined.ViewInAr
+import androidx.compose.material.icons.outlined.WaterfallChart
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -31,6 +32,7 @@ import com.example.audio.PlaybackState
 import com.example.data.repository.LoadedScoreContent
 import com.example.music.model.Hand
 import com.example.music.model.midiNoteName
+import com.example.ui.components.ConcertPedalConsole
 import com.example.ui.hands.HandSkinPreset
 import com.example.ui.hands.HandViewMode
 import com.example.ui.hands.RealHandBitmapRig
@@ -42,8 +44,16 @@ import com.example.ui.piano.KeyboardRangePreset
 import com.example.ui.piano.PianoKeyboardGeometry
 import com.example.ui.theme.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
+
+private class LiveHandsFrameState {
+    var leftFingerMidis: Map<Int, Int> = emptyMap()
+    var rightFingerMidis: Map<Int, Int> = emptyMap()
+    var nextLeftMidis: Set<Int> = emptySet()
+    var nextRightMidis: Set<Int> = emptySet()
+}
 
 @Composable
 fun VirtualHandsScreen(
@@ -64,8 +74,22 @@ fun VirtualHandsScreen(
     var viewMode by remember { mutableStateOf(HandViewMode.MODE_3D) }
     var cameraPitchDeg by remember { mutableFloatStateOf(46f) }
     var skinPreset by remember { mutableStateOf(HandSkinPreset.WARM_NATURAL) }
-    var rangePreset by remember { mutableStateOf(KeyboardRangePreset.COMPACT_49) }
+    var rangePreset by remember { mutableStateOf(KeyboardRangePreset.CENTER_61) }
     var showFingerNumbers by remember { mutableStateOf(true) }
+    var showWaterfall by remember { mutableStateOf(true) }
+
+    LaunchedEffect(score?.id) {
+        val evs = score?.playbackEvents ?: return@LaunchedEffect
+        val minM = evs.minOfOrNull { it.midiNumber } ?: 48
+        val maxM = evs.maxOfOrNull { it.midiNumber } ?: 84
+        rangePreset = when {
+            minM < KeyboardRangePreset.CENTER_61.minMidi || maxM > KeyboardRangePreset.CENTER_61.maxMidi ->
+                KeyboardRangePreset.FULL_88
+            minM < KeyboardRangePreset.COMPACT_49.minMidi ->
+                KeyboardRangePreset.CENTER_61
+            else -> KeyboardRangePreset.COMPACT_49
+        }
+    }
 
     val keys = remember(rangePreset) {
         PianoKeyboardGeometry.buildKeys(rangePreset.minMidi, rangePreset.maxMidi)
@@ -73,96 +97,118 @@ fun VirtualHandsScreen(
     val keyMap = remember(keys) { keys.associateBy { it.midi } }
 
     val events = remember(score) { score?.playbackEvents ?: emptyList() }
-    val activeEvents = remember(events, playbackState.currentBeat) {
-        events.filter {
-            it.startBeatGlobal <= playbackState.currentBeat &&
-                it.startBeatGlobal + it.durationBeats > playbackState.currentBeat
-        }
-    }
-    val nextEvents = remember(events, playbackState.currentBeat) {
-        val nextBeat = events.firstOrNull { it.startBeatGlobal > playbackState.currentBeat + 0.02 }?.startBeatGlobal
-        if (nextBeat == null) emptyList() else events.filter { abs(it.startBeatGlobal - nextBeat) < 0.02 }
-    }
+    val measureTimelines = remember(score) { score?.measureTimelines ?: emptyList() }
+    val eventById = remember(events) { events.associateBy { it.noteId } }
 
     val transposeOffset = playbackState.transposeSemitones + playbackState.octaveShift * 12
 
-    val leftFingerMidis = remember(activeEvents, playbackState.activeFingers, transposeOffset, rangePreset) {
-        activeEvents.filter { it.hand == Hand.LEFT }.associate {
-            (playbackState.activeFingers[it.noteId] ?: 3) to
-                (it.midiNumber + transposeOffset).coerceIn(rangePreset.minMidi, rangePreset.maxMidi)
-        }
+    // Discrete GuidanceReadoutChip readout updates only when activeNoteIds or currentMeasureIndex changes
+    val activeChipEvents = remember(playbackState.activeNoteIds, eventById) {
+        playbackState.activeNoteIds.mapNotNull { eventById[it] }.sortedBy { it.midiNumber }
     }
-    val rightFingerMidis = remember(activeEvents, playbackState.activeFingers, transposeOffset, rangePreset) {
-        activeEvents.filter { it.hand == Hand.RIGHT }.associate {
-            (playbackState.activeFingers[it.noteId] ?: 3) to
-                (it.midiNumber + transposeOffset).coerceIn(rangePreset.minMidi, rangePreset.maxMidi)
-        }
-    }
-
-    val leftAnchorNotes = activeEvents.filter { it.hand == Hand.LEFT }.ifEmpty {
-        nextEvents.filter { it.hand == Hand.LEFT }
-    }
-    val rightAnchorNotes = activeEvents.filter { it.hand == Hand.RIGHT }.ifEmpty {
-        nextEvents.filter { it.hand == Hand.RIGHT }
-    }
-    val leftCenterMidi = leftAnchorNotes.map { it.midiNumber + transposeOffset }
-        .average().takeIf { !it.isNaN() }?.toInt()
-        ?: 48
-    val rightCenterMidi = rightAnchorNotes.map { it.midiNumber + transposeOffset }
-        .average().takeIf { !it.isNaN() }?.toInt()
-        ?: 67
-
-    val nextLeftMidis = remember(nextEvents, transposeOffset, rangePreset) {
-        nextEvents.filter { it.hand == Hand.LEFT }
-            .map { (it.midiNumber + transposeOffset).coerceIn(rangePreset.minMidi, rangePreset.maxMidi) }
-            .toSet()
-    }
-    val nextRightMidis = remember(nextEvents, transposeOffset, rangePreset) {
-        nextEvents.filter { it.hand == Hand.RIGHT }
-            .map { (it.midiNumber + transposeOffset).coerceIn(rangePreset.minMidi, rangePreset.maxMidi) }
-            .toSet()
+    val nextChipEvents = remember(events, playbackState.activeNoteIds, playbackState.currentMeasureIndex, score?.id) {
+        val refBeat = activeChipEvents.maxOfOrNull { it.startBeatGlobal }
+            ?: score?.measureTimelines?.getOrNull(playbackState.currentMeasureIndex)?.startBeatGlobal
+            ?: 0.0
+        val nextBeat = events.firstOrNull { it.startBeatGlobal > refBeat + 0.02 }?.startBeatGlobal
+        if (nextBeat == null) emptyList() else events.filter { abs(it.startBeatGlobal - nextBeat) < 0.02 }
     }
 
     val leftPose = remember(rangePreset) { SmoothedHandPose(48f) }
     val rightPose = remember(rangePreset) { SmoothedHandPose(67f) }
-    var animTick by remember { mutableLongStateOf(0L) }
+    val frameHolder = remember(rangePreset) { LiveHandsFrameState() }
+    val liveBeatState = remember(score?.id) { mutableDoubleStateOf(playbackState.currentBeat) }
+    val animTickState = remember { mutableLongStateOf(0L) }
 
-    val currentLeftCenter by rememberUpdatedState(
-        leftCenterMidi.coerceIn(rangePreset.minMidi + 2, (rangePreset.maxMidi - 4).coerceAtLeast(rangePreset.minMidi))
-    )
-    val currentRightCenter by rememberUpdatedState(
-        rightCenterMidi.coerceIn((rangePreset.minMidi + 4).coerceAtMost(rangePreset.maxMidi), rangePreset.maxMidi - 2)
-    )
-    val currentLeftFingers by rememberUpdatedState(leftFingerMidis)
-    val currentRightFingers by rememberUpdatedState(rightFingerMidis)
+    val latestState by rememberUpdatedState(playbackState)
+    val latestEvents by rememberUpdatedState(events)
+    val latestTranspose by rememberUpdatedState(transposeOffset)
+    val latestRange by rememberUpdatedState(rangePreset)
+    val beatProvider: () -> Double = remember(playbackEngine) {
+        { playbackEngine.interpolatedBeat() }
+    }
 
-    LaunchedEffect(keyMap, rangePreset) {
+    LaunchedEffect(playbackState.currentBeat, playbackState.isPlaying) {
+        if (!playbackState.isPlaying) {
+            liveBeatState.doubleValue = playbackState.currentBeat
+        }
+    }
+
+    // Smooth 60-120fps VSync kinematics & waterfall updater (zero top-level recomposition!)
+    LaunchedEffect(keyMap, rangePreset, score?.id) {
         var lastFrameNs = System.nanoTime()
-        while (true) {
+        while (isActive) {
             withFrameNanos { nowNs ->
                 val dt = ((nowNs - lastFrameNs) / 1_000_000_000f).coerceIn(0.004f, 0.05f)
                 lastFrameNs = nowNs
+
+                val st = latestState
+                val nowBeat = if (st.isPlaying) beatProvider() else st.currentBeat
+                liveBeatState.doubleValue = nowBeat
+
+                val evList = latestEvents
+                val tOff = latestTranspose
+                val rp = latestRange
+
+                val liveActive = evList.filter {
+                    it.startBeatGlobal <= nowBeat && it.startBeatGlobal + it.durationBeats > nowBeat
+                }
+                val nextBeat = evList.firstOrNull { it.startBeatGlobal > nowBeat + 0.02 }?.startBeatGlobal
+                val liveNext = if (nextBeat == null) emptyList() else {
+                    evList.filter { abs(it.startBeatGlobal - nextBeat) < 0.02 }
+                }
+
+                val lFingers = HashMap<Int, Int>(4)
+                val rFingers = HashMap<Int, Int>(4)
+                liveActive.forEach { ev ->
+                    val f = st.activeFingers[ev.noteId] ?: 3
+                    val m = (ev.midiNumber + tOff).coerceIn(rp.minMidi, rp.maxMidi)
+                    if (ev.hand == Hand.LEFT) lFingers[f] = m else rFingers[f] = m
+                }
+                frameHolder.leftFingerMidis = lFingers
+                frameHolder.rightFingerMidis = rFingers
+                frameHolder.nextLeftMidis = liveNext.filter { it.hand == Hand.LEFT }
+                    .map { (it.midiNumber + tOff).coerceIn(rp.minMidi, rp.maxMidi) }
+                    .toSet()
+                frameHolder.nextRightMidis = liveNext.filter { it.hand == Hand.RIGHT }
+                    .map { (it.midiNumber + tOff).coerceIn(rp.minMidi, rp.maxMidi) }
+                    .toSet()
+
+                val leftAnchors = liveActive.filter { it.hand == Hand.LEFT }.ifEmpty {
+                    liveNext.filter { it.hand == Hand.LEFT }
+                }
+                val rightAnchors = liveActive.filter { it.hand == Hand.RIGHT }.ifEmpty {
+                    liveNext.filter { it.hand == Hand.RIGHT }
+                }
+                val lCenterRaw = leftAnchors.map { it.midiNumber + tOff }.average().takeIf { !it.isNaN() }?.toInt() ?: 48
+                val rCenterRaw = rightAnchors.map { it.midiNumber + tOff }.average().takeIf { !it.isNaN() }?.toInt() ?: 67
+
+                val leftMinBound = (rp.minMidi + 2).coerceAtMost(rp.maxMidi)
+                val leftMaxBound = (rp.maxMidi - 4).coerceAtLeast(leftMinBound)
+                val rightMinBound = (rp.minMidi + 4).coerceAtMost(rp.maxMidi)
+                val rightMaxBound = (rp.maxMidi - 2).coerceAtLeast(rightMinBound)
+
                 updateSmoothedHandPose(
                     pose = leftPose,
                     hand = Hand.LEFT,
-                    targetCenterMidi = currentLeftCenter,
-                    pressedFingerToMidi = currentLeftFingers,
+                    targetCenterMidi = lCenterRaw.coerceIn(leftMinBound, leftMaxBound),
+                    pressedFingerToMidi = lFingers,
                     keyMap = keyMap,
-                    minMidi = rangePreset.minMidi,
-                    maxMidi = rangePreset.maxMidi,
+                    minMidi = rp.minMidi,
+                    maxMidi = rp.maxMidi,
                     dtSec = dt
                 )
                 updateSmoothedHandPose(
                     pose = rightPose,
                     hand = Hand.RIGHT,
-                    targetCenterMidi = currentRightCenter,
-                    pressedFingerToMidi = currentRightFingers,
+                    targetCenterMidi = rCenterRaw.coerceIn(rightMinBound, rightMaxBound),
+                    pressedFingerToMidi = rFingers,
                     keyMap = keyMap,
-                    minMidi = rangePreset.minMidi,
-                    maxMidi = rangePreset.maxMidi,
+                    minMidi = rp.minMidi,
+                    maxMidi = rp.maxMidi,
                     dtSec = dt
                 )
-                animTick = nowNs
+                animTickState.longValue = nowNs
             }
         }
     }
@@ -172,15 +218,16 @@ fun VirtualHandsScreen(
             .fillMaxSize()
             .background(StudioBg)
     ) {
-        // MuseScore-style Toolbar & Finger Readouts
-        Surface(
-            color = StudioSurface,
-            border = BorderStroke(1.dp, StudioBorder)
+        // Sleek Obsidian Hands Header & Finger Readouts
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(StudioSurface)
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Row(
@@ -195,7 +242,7 @@ fun VirtualHandsScreen(
                             color = StudioTextPrimary
                         )
                         Text(
-                            text = "Photorealistic articulated 10-finger kinematics synchronized with playback.",
+                            text = "10-finger kinematics & synchronized falling-note guide.",
                             style = MaterialTheme.typography.bodySmall,
                             color = StudioTextSecondary
                         )
@@ -203,13 +250,13 @@ fun VirtualHandsScreen(
                     Surface(
                         color = MuseBlueContainer,
                         border = BorderStroke(1.dp, MuseBlue.copy(alpha = 0.5f)),
-                        shape = RoundedCornerShape(4.dp)
+                        shape = RoundedCornerShape(50)
                     ) {
                         Text(
-                            "SIMULATED FINGERING",
+                            "FINGERING GUIDE",
                             style = MaterialTheme.typography.labelSmall,
                             color = MuseBlueBright,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
                         )
                     }
                 }
@@ -222,6 +269,16 @@ fun VirtualHandsScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    FilterChip(
+                        selected = showWaterfall,
+                        onClick = { showWaterfall = !showWaterfall },
+                        label = { Text("Waterfall") },
+                        leadingIcon = {
+                            Icon(Icons.Outlined.WaterfallChart, contentDescription = null, modifier = Modifier.size(15.dp))
+                        },
+                        modifier = Modifier.testTag("hands_waterfall_toggle")
+                    )
+
                     HandViewMode.entries.forEach { mode ->
                         FilterChip(
                             selected = viewMode == mode,
@@ -250,7 +307,8 @@ fun VirtualHandsScreen(
                     listOf(
                         KeyboardRangePreset.PRACTICE_37,
                         KeyboardRangePreset.COMPACT_49,
-                        KeyboardRangePreset.CENTER_61
+                        KeyboardRangePreset.CENTER_61,
+                        KeyboardRangePreset.FULL_88
                     ).forEach { rp ->
                         FilterChip(
                             selected = rangePreset == rp,
@@ -299,23 +357,23 @@ fun VirtualHandsScreen(
                 ) {
                     GuidanceReadoutChip(
                         title = "Left Hand",
-                        notesText = activeEvents.filter { it.hand == Hand.LEFT }.joinToString(", ") {
+                        notesText = activeChipEvents.filter { it.hand == Hand.LEFT }.joinToString(", ") {
                             val f = playbackState.activeFingers[it.noteId] ?: 3
                             "${midiNoteName(it.midiNumber)} (#$f)"
                         }.ifEmpty { "Resting" },
-                        nextText = nextEvents.filter { it.hand == Hand.LEFT }.joinToString(", ") {
+                        nextText = nextChipEvents.filter { it.hand == Hand.LEFT }.joinToString(", ") {
                             midiNoteName(it.midiNumber)
                         }.ifEmpty { "—" },
-                        accent = LeftHandPurple,
+                        accent = LeftHandBlue,
                         modifier = Modifier.weight(1f)
                     )
                     GuidanceReadoutChip(
                         title = "Right Hand",
-                        notesText = activeEvents.filter { it.hand == Hand.RIGHT }.joinToString(", ") {
+                        notesText = activeChipEvents.filter { it.hand == Hand.RIGHT }.joinToString(", ") {
                             val f = playbackState.activeFingers[it.noteId] ?: 3
                             "${midiNoteName(it.midiNumber)} (#$f)"
                         }.ifEmpty { "Resting" },
-                        nextText = nextEvents.filter { it.hand == Hand.RIGHT }.joinToString(", ") {
+                        nextText = nextChipEvents.filter { it.hand == Hand.RIGHT }.joinToString(", ") {
                             midiNoteName(it.midiNumber)
                         }.ifEmpty { "—" },
                         accent = RightHandGold,
@@ -323,11 +381,20 @@ fun VirtualHandsScreen(
                     )
                 }
             }
+            HorizontalDivider(thickness = 0.6.dp, color = StudioBorder.copy(alpha = 0.5f))
         }
 
-        // Photorealistic Piano + Human Hands Stage
+        // Photorealistic Piano + Perspective Waterfall + Human Hands Stage
         val textMeasurer = rememberTextMeasurer()
         val pointerToMidi = remember { mutableMapOf<PointerId, Int>() }
+
+        LaunchedEffect(keys, viewMode) {
+            if (pointerToMidi.isNotEmpty()) {
+                val held = pointerToMidi.values.distinct()
+                pointerToMidi.clear()
+                held.forEach { playbackEngine.triggerManualKeyUp(it) }
+            }
+        }
 
         DisposableEffect(Unit) {
             onDispose {
@@ -346,7 +413,7 @@ fun VirtualHandsScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .testTag("virtual_hands_stage_canvas")
-                    .pointerInput(keys, viewMode, cameraPitchDeg) {
+                    .pointerInput(keys, viewMode, cameraPitchDeg, showWaterfall) {
                         awaitPointerEventScope {
                             while (true) {
                                 val event = awaitPointerEvent()
@@ -361,7 +428,8 @@ fun VirtualHandsScreen(
                                             width = size.width.toFloat(),
                                             height = size.height.toFloat(),
                                             viewMode = viewMode,
-                                            cameraPitchDeg = cameraPitchDeg
+                                            cameraPitchDeg = cameraPitchDeg,
+                                            showWaterfall = showWaterfall
                                         )
                                         if (hit != oldMidi) {
                                             if (oldMidi != null) {
@@ -390,25 +458,35 @@ fun VirtualHandsScreen(
                     }
             ) {
                 @Suppress("UNUSED_EXPRESSION")
-                animTick
+                animTickState.longValue
+                val liveBeat = liveBeatState.doubleValue
+                val st = latestState
                 drawRealisticPianoAndHandsStage(
                     keys = keys,
                     keyMap = keyMap,
-                    activeMidiHands = playbackState.activeMidiHands,
-                    manualMidiKeys = playbackState.manualMidiKeys,
-                    nextLeftMidis = nextLeftMidis,
-                    nextRightMidis = nextRightMidis,
+                    activeMidiHands = st.activeMidiHands,
+                    manualMidiKeys = st.manualMidiKeys,
+                    nextLeftMidis = frameHolder.nextLeftMidis,
+                    nextRightMidis = frameHolder.nextRightMidis,
                     leftPose = leftPose,
                     rightPose = rightPose,
-                    leftFingerMidis = leftFingerMidis,
-                    rightFingerMidis = rightFingerMidis,
+                    leftFingerMidis = frameHolder.leftFingerMidis,
+                    rightFingerMidis = frameHolder.rightFingerMidis,
                     handRig = handRig,
                     viewMode = viewMode,
                     cameraPitchDeg = cameraPitchDeg,
                     skinPreset = skinPreset,
                     showFingerNumbers = showFingerNumbers,
                     showKeyNames = true,
-                    textMeasurer = textMeasurer
+                    textMeasurer = textMeasurer,
+                    showWaterfall = showWaterfall,
+                    waterfallEvents = events,
+                    measureTimelines = measureTimelines,
+                    currentBeat = liveBeat,
+                    waterfallSpeed = st.waterfallSpeed,
+                    handMode = st.handMode,
+                    transposeOffset = transposeOffset,
+                    sustainPedalDown = st.sustainPedal
                 )
             }
 
@@ -420,11 +498,26 @@ fun VirtualHandsScreen(
             }
         }
 
-        // Bottom Transport Status Strip
-        Surface(
-            color = StudioSurface,
-            border = BorderStroke(1.dp, StudioBorder)
+        ConcertPedalConsole(
+            softDown = playbackState.softPedal,
+            sostenutoDown = playbackState.sostenutoPedal,
+            sustainDown = playbackState.sustainPedal,
+            fullPedalPiece = playbackState.fullPedalPiece,
+            onToggleSoft = { playbackEngine.setSoftPedal(!playbackState.softPedal) },
+            onToggleSostenuto = { playbackEngine.setSostenutoPedal(!playbackState.sostenutoPedal) },
+            onToggleSustain = { playbackEngine.setSustainPedal(!playbackState.sustainPedal) },
+            onToggleFullPedalPiece = { playbackEngine.setFullPedalPiece(!playbackState.fullPedalPiece) },
+            compact = true,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+        )
+
+        // Sleek Bottom Transport Strip
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(StudioSurface)
         ) {
+            HorizontalDivider(thickness = 0.6.dp, color = StudioBorder.copy(alpha = 0.5f))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -434,10 +527,11 @@ fun VirtualHandsScreen(
             ) {
                 OutlinedButton(
                     onClick = {
-                        val prev = events.lastOrNull { it.startBeatGlobal < playbackState.currentBeat - 0.05 }
+                        val cur = playbackEngine.interpolatedBeat()
+                        val prev = events.lastOrNull { it.startBeatGlobal < cur - 0.05 }
                         playbackEngine.seekToBeat(prev?.startBeatGlobal ?: 0.0)
                     },
-                    shape = RoundedCornerShape(6.dp),
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.testTag("hands_prev_note")
                 ) {
                     Icon(Icons.Default.SkipPrevious, null, modifier = Modifier.size(18.dp))
@@ -460,10 +554,11 @@ fun VirtualHandsScreen(
 
                 OutlinedButton(
                     onClick = {
-                        val next = events.firstOrNull { it.startBeatGlobal > playbackState.currentBeat + 0.05 }
+                        val cur = playbackEngine.interpolatedBeat()
+                        val next = events.firstOrNull { it.startBeatGlobal > cur + 0.05 }
                         if (next != null) playbackEngine.seekToBeat(next.startBeatGlobal)
                     },
-                    shape = RoundedCornerShape(6.dp),
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.testTag("hands_next_note")
                 ) {
                     Text("Next Note")
@@ -487,7 +582,7 @@ private fun GuidanceReadoutChip(
         modifier = modifier,
         color = StudioSurfaceElevated,
         border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
-        shape = RoundedCornerShape(6.dp)
+        shape = RoundedCornerShape(12.dp)
     ) {
         Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, style = MaterialTheme.typography.labelSmall, color = accent)

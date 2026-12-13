@@ -66,7 +66,7 @@ class MusicEngineTest {
         ).firstOrNull { it.exists() } ?: error("Could not locate assets/scores directory")
 
         val files = assetDir.listFiles { _, name -> name.endsWith(".musicxml") }?.toList().orEmpty()
-        assertEquals(8, files.size)
+        assertEquals(11, files.size)
         val parsedByName = mutableMapOf<String, ScoreDocument>()
         files.forEach { file ->
             val doc = MusicXmlParser.parseBytes(file.readBytes(), file.name)
@@ -96,14 +96,17 @@ class MusicEngineTest {
         assertEquals("Ab Major", canonAb.keySignature.displayName)
         assertEquals(32, canonAb.measures.size)
 
-        val sonataAb = parsedByName["sonata_ab_op26.musicxml"] ?: error("Missing sonata_ab_op26.musicxml")
-        assertEquals(-4, sonataAb.keySignature.fifths)
-        assertEquals("Ab Major", sonataAb.keySignature.displayName)
-        assertEquals(TimeSignature(3, 8), sonataAb.timeSignature)
-        assertEquals(34, sonataAb.measures.size)
+        val patchubunSonata = parsedByName["patchubun_sonata_ab.musicxml"] ?: error("Missing patchubun_sonata_ab.musicxml")
+        assertEquals(-4, patchubunSonata.keySignature.fifths)
+        assertEquals("Ab Major", patchubunSonata.keySignature.displayName)
+        assertEquals(TimeSignature(4, 4), patchubunSonata.timeSignature)
+        assertEquals(32, patchubunSonata.measures.size)
 
         assertEquals(35, parsedByName["prelude_c_major.musicxml"]?.measures?.size)
-        assertEquals(84, parsedByName["fur_elise.musicxml"]?.measures?.size)
+        assertEquals(86, parsedByName["fur_elise.musicxml"]?.measures?.size)
+        assertEquals(96, parsedByName["turkish_march.musicxml"]?.measures?.size)
+        assertEquals(38, parsedByName["river_flows_in_you.musicxml"]?.measures?.size)
+        assertEquals(59, parsedByName["ode_to_joy_arranged.musicxml"]?.measures?.size)
         assertEquals(32, parsedByName["canon_in_d.musicxml"]?.measures?.size)
         assertEquals(36, parsedByName["moonlight_sonata.musicxml"]?.measures?.size)
         assertEquals(39, parsedByName["gymnopedie_1.musicxml"]?.measures?.size)
@@ -403,14 +406,14 @@ class MusicEngineTest {
     }
 
     @Test
-    fun `notation layout produces finite coordinates across all 8 bundled scores and empty edge cases`() {
+    fun `notation layout produces finite coordinates across all 11 bundled scores and empty edge cases`() {
         val assetDir = listOf(
             File("src/main/assets/scores"),
             File("app/src/main/assets/scores")
         ).firstOrNull { it.exists() } ?: error("Could not locate assets/scores directory")
 
         val files = assetDir.listFiles { _, name -> name.endsWith(".musicxml") }?.toList().orEmpty()
-        assertEquals(8, files.size)
+        assertEquals(11, files.size)
         files.forEach { file ->
             val doc = MusicXmlParser.parseBytes(file.readBytes(), file.name)
             val plan = NotationLayoutEngine.layout(doc, measuresPerSystem = 4)

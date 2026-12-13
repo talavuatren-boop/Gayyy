@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -21,6 +22,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -106,6 +108,7 @@ fun ScoreStudioScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun NotationScoreStudioContent(
     score: ScoreDocument,
@@ -132,7 +135,7 @@ private fun NotationScoreStudioContent(
     var targetBeatForAdd by remember { mutableDoubleStateOf(0.0) }
     var showMetadataDialog by remember { mutableStateOf(false) }
     var showLoopDialog by remember { mutableStateOf(false) }
-    var showExportMenu by remember { mutableStateOf(false) }
+    var showSettingsSheet by remember { mutableStateOf(false) }
 
     var editorHand by remember { mutableStateOf(Hand.RIGHT) }
     var editorNoteType by remember { mutableStateOf(NoteType.QUARTER) }
@@ -202,209 +205,105 @@ private fun NotationScoreStudioContent(
         val isWideWorkspace = maxWidth >= 720.dp
 
         Column(modifier = Modifier.fillMaxSize()) {
-            // Sleek Obsidian Score Studio Header
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(StudioSurface)
+            // Slim Single-Row Score Studio Header
+            Surface(
+                color = StudioSurface,
+                modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = score.title,
                                 style = MaterialTheme.typography.titleSmall,
                                 color = StudioTextPrimary,
+                                fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "${score.composer} · ${score.keySignature.displayName} · ${score.timeSignature.displayName} · ${score.tempoBpm} BPM",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = StudioTextSecondary,
+                                text = "${score.keySignature.displayName} · ${score.timeSignature.displayName} · ${score.tempoBpm} BPM · ${score.measures.size} bars",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = StudioTextMuted,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
 
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        FilterChip(
+                            selected = editMode,
+                            onClick = { editMode = !editMode },
+                            shape = RoundedCornerShape(50),
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (editMode) Icons.Filled.Edit else Icons.Outlined.Edit,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            },
+                            label = { Text("Edit", style = MaterialTheme.typography.labelSmall) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MuseBlueContainer,
+                                selectedLabelColor = MuseBlueBright,
+                                selectedLeadingIconColor = MuseBlueBright
+                            ),
+                            modifier = Modifier.testTag("toggle_edit_mode")
+                        )
+
+                        IconButton(
+                            onClick = { onToggleFullscreen(!fullscreen) },
+                            modifier = Modifier.size(34.dp).testTag("fullscreen_toggle_button")
                         ) {
-                            FilterChip(
-                                selected = editMode,
-                                onClick = { editMode = !editMode },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = if (editMode) Icons.Filled.Edit else Icons.Outlined.Edit,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                },
-                                label = { Text("Note Input", style = MaterialTheme.typography.labelSmall) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = MuseBlueContainer,
-                                    selectedLabelColor = MuseBlueBright,
-                                    selectedLeadingIconColor = MuseBlueBright
-                                ),
-                                modifier = Modifier.testTag("toggle_edit_mode")
+                            Icon(
+                                imageVector = if (fullscreen) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
+                                contentDescription = "Toggle fullscreen",
+                                tint = StudioTextSecondary,
+                                modifier = Modifier.size(18.dp)
                             )
+                        }
 
-                            IconButton(onClick = { showMetadataDialog = true }, modifier = Modifier.size(34.dp)) {
-                                Icon(Icons.Outlined.Tune, contentDescription = "Score properties", tint = StudioTextSecondary, modifier = Modifier.size(18.dp))
-                            }
-
-                            Box {
-                                IconButton(
-                                    onClick = { showExportMenu = true },
-                                    modifier = Modifier.size(34.dp).testTag("export_menu_button")
-                                ) {
-                                    Icon(Icons.Outlined.IosShare, contentDescription = "Export score", tint = StudioTextSecondary, modifier = Modifier.size(18.dp))
-                                }
-                                DropdownMenu(expanded = showExportMenu, onDismissRequest = { showExportMenu = false }) {
-                                    DropdownMenuItem(
-                                        text = { Text("Export PDF Sheet (.pdf)") },
-                                        leadingIcon = { Icon(Icons.Outlined.PictureAsPdf, null) },
-                                        onClick = {
-                                            showExportMenu = false
-                                            onExportPdfClick()
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("Export MusicXML (.musicxml)") },
-                                        leadingIcon = { Icon(Icons.Outlined.Description, null) },
-                                        onClick = {
-                                            showExportMenu = false
-                                            onExportMusicXmlClick()
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("Export MIDI (.mid)") },
-                                        leadingIcon = { Icon(Icons.Outlined.Piano, null) },
-                                        onClick = {
-                                            showExportMenu = false
-                                            onExportMidiClick()
-                                        }
-                                    )
-                                }
-                            }
-
-                            IconButton(
-                                onClick = { onToggleFullscreen(!fullscreen) },
-                                modifier = Modifier.size(34.dp).testTag("fullscreen_toggle_button")
+                        Surface(
+                            color = if (showSettingsSheet) MuseBlue.copy(alpha = 0.22f) else StudioSurfaceElevated,
+                            border = BorderStroke(
+                                1.dp,
+                                if (showSettingsSheet) MuseBlue.copy(alpha = 0.6f) else StudioBorder.copy(alpha = 0.6f)
+                            ),
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .clickable { showSettingsSheet = true }
+                                .testTag("score_settings_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Icon(
-                                    imageVector = if (fullscreen) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
-                                    contentDescription = "Toggle fullscreen",
-                                    tint = StudioTextSecondary,
-                                    modifier = Modifier.size(18.dp)
+                                    Icons.Outlined.Settings,
+                                    contentDescription = "Score settings",
+                                    tint = if (showSettingsSheet) MuseBlueBright else StudioTextPrimary,
+                                    modifier = Modifier.size(16.dp)
                                 )
-                            }
-                        }
-                    }
-
-                    // Compact View / Zoom / Page Toolbar
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 12.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        FilterChip(
-                            selected = fitMode == ScoreViewFitMode.FIT_WIDTH,
-                            onClick = {
-                                fitMode = ScoreViewFitMode.FIT_WIDTH
-                                zoomFactor = 1.0f
-                            },
-                            label = { Text("Fit Width", style = MaterialTheme.typography.labelSmall) }
-                        )
-                        FilterChip(
-                            selected = fitMode == ScoreViewFitMode.FIT_PAGE,
-                            onClick = {
-                                fitMode = ScoreViewFitMode.FIT_PAGE
-                                zoomFactor = 0.78f
-                            },
-                            label = { Text("Fit Page", style = MaterialTheme.typography.labelSmall) }
-                        )
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(
-                                onClick = {
-                                    fitMode = ScoreViewFitMode.CUSTOM_ZOOM
-                                    zoomFactor = (zoomFactor - 0.15f).coerceAtLeast(0.55f)
-                                },
-                                modifier = Modifier.size(30.dp)
-                            ) {
-                                Icon(Icons.Outlined.ZoomOut, contentDescription = "Zoom out", modifier = Modifier.size(16.dp))
-                            }
-                            Text(
-                                text = "${(zoomFactor * 100).toInt()}%",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MuseBlueBright
-                            )
-                            IconButton(
-                                onClick = {
-                                    fitMode = ScoreViewFitMode.CUSTOM_ZOOM
-                                    zoomFactor = (zoomFactor + 0.15f).coerceAtMost(2.0f)
-                                },
-                                modifier = Modifier.size(30.dp)
-                            ) {
-                                Icon(Icons.Outlined.ZoomIn, contentDescription = "Zoom in", modifier = Modifier.size(16.dp))
-                            }
-                        }
-
-                        FilterChip(
-                            selected = showFingerings,
-                            onClick = { showFingerings = !showFingerings },
-                            label = { Text("Fingerings", style = MaterialTheme.typography.labelSmall) }
-                        )
-                        FilterChip(
-                            selected = autoScroll,
-                            onClick = { autoScroll = !autoScroll },
-                            label = { Text("Auto-Scroll", style = MaterialTheme.typography.labelSmall) }
-                        )
-                        FilterChip(
-                            selected = !continuousScroll,
-                            onClick = { continuousScroll = !continuousScroll },
-                            label = { Text(if (continuousScroll) "Scroll" else "Page", style = MaterialTheme.typography.labelSmall) }
-                        )
-
-                        if (pagePlan.pages.size > 1) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(
-                                    onClick = { if (currentPageIndex > 0) currentPageIndex-- },
-                                    enabled = currentPageIndex > 0,
-                                    modifier = Modifier.size(30.dp)
-                                ) {
-                                    Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, contentDescription = "Prev page", modifier = Modifier.size(16.dp))
-                                }
                                 Text(
-                                    "P.${currentPageIndex + 1}/${pagePlan.pages.size}",
+                                    "Settings",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = StudioTextSecondary
+                                    color = if (showSettingsSheet) MuseBlueBright else StudioTextPrimary
                                 )
-                                IconButton(
-                                    onClick = { if (currentPageIndex < pagePlan.pages.lastIndex) currentPageIndex++ },
-                                    enabled = currentPageIndex < pagePlan.pages.lastIndex,
-                                    modifier = Modifier.size(30.dp)
-                                ) {
-                                    Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = "Next page", modifier = Modifier.size(16.dp))
-                                }
                             }
                         }
                     }
+                    HorizontalDivider(thickness = 0.6.dp, color = StudioBorder.copy(alpha = 0.55f))
                 }
-                HorizontalDivider(thickness = 0.6.dp, color = StudioBorder.copy(alpha = 0.55f))
             }
 
-            // Compact Phone Editor Strip when narrow screen
+            // Compact Phone Editor Strip when Edit mode is toggled on
             if (!isWideWorkspace) {
                 AnimatedVisibility(visible = editMode) {
                     NotationEditorToolbar(
@@ -457,7 +356,7 @@ private fun NotationScoreStudioContent(
                 }
             }
 
-            // MuseScore Split Workspace: Docked Left Palettes (on wide screens) + Center Score Paper Desk
+            // Split Workspace: Docked Left Palettes (on wide screens) + Spacious Sheet Music Desk
             Row(
                 modifier = Modifier
                     .weight(1f)
@@ -522,9 +421,9 @@ private fun NotationScoreStudioContent(
                         .fillMaxHeight()
                         .background(StudioBg)
                 ) {
-                    val baseWidth = (maxWidth - 24.dp).coerceAtLeast(240.dp)
+                    val baseWidth = (maxWidth - 20.dp).coerceAtLeast(240.dp)
                     val pageRenderWidth = (baseWidth * zoomFactor).coerceAtLeast(260.dp)
-                    val listWidth = maxOf(maxWidth, pageRenderWidth + 24.dp)
+                    val listWidth = maxOf(maxWidth, pageRenderWidth + 20.dp)
                     val hScroll = rememberScrollState()
 
                     if (continuousScroll) {
@@ -538,8 +437,8 @@ private fun NotationScoreStudioContent(
                                 modifier = Modifier
                                     .width(listWidth)
                                     .fillMaxHeight(),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
-                                verticalArrangement = Arrangement.spacedBy(16.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(14.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
                                 items(pagePlan.pages, key = { it.pageIndex }) { page ->
@@ -583,7 +482,7 @@ private fun NotationScoreStudioContent(
                                     .fillMaxSize()
                                     .horizontalScroll(hScroll)
                                     .verticalScroll(rememberScrollState())
-                                    .padding(12.dp),
+                                    .padding(10.dp),
                                 contentAlignment = Alignment.TopCenter
                             ) {
                                 SheetMusicPageCanvas(
@@ -619,28 +518,257 @@ private fun NotationScoreStudioContent(
                 }
             }
 
-            if (!fullscreen) {
-                ConcertPedalConsole(
-                    softDown = playbackState.softPedal,
-                    sostenutoDown = playbackState.sostenutoPedal,
-                    sustainDown = playbackState.sustainPedal,
-                    fullPedalPiece = playbackState.fullPedalPiece,
-                    onToggleSoft = { playbackEngine.setSoftPedal(!playbackState.softPedal) },
-                    onToggleSostenuto = { playbackEngine.setSostenutoPedal(!playbackState.sostenutoPedal) },
-                    onToggleSustain = { playbackEngine.setSustainPedal(!playbackState.sustainPedal) },
-                    onToggleFullPedalPiece = { viewModel.applyFullPedalToWholeScore() },
-                    compact = true,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                )
-            }
-
-            // Bottom MuseScore Scrubber & Speed / Solo Bar
+            // Sleek Compact Bottom Scrubber & Transport
             ScoreTransportBar(
                 playbackState = playbackState,
                 playbackEngine = playbackEngine,
-                onOpenLoopDialog = { showLoopDialog = true },
                 onNavigateToPlayer = onNavigateToPlayer
             )
+        }
+    }
+
+    if (showSettingsSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showSettingsSheet = false },
+            containerColor = StudioSurface,
+            contentColor = StudioTextPrimary,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            dragHandle = { BottomSheetDefaults.DragHandle(color = StudioBorder) }
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Text(
+                    text = "Score View & Studio Settings",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = StudioTextPrimary
+                )
+
+                SettingsSectionCard(title = "Page & Zoom") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FilterChip(
+                            selected = fitMode == ScoreViewFitMode.FIT_WIDTH,
+                            onClick = {
+                                fitMode = ScoreViewFitMode.FIT_WIDTH
+                                zoomFactor = 1.0f
+                            },
+                            shape = RoundedCornerShape(50),
+                            label = { Text("Fit Width", style = MaterialTheme.typography.labelSmall) }
+                        )
+                        FilterChip(
+                            selected = fitMode == ScoreViewFitMode.FIT_PAGE,
+                            onClick = {
+                                fitMode = ScoreViewFitMode.FIT_PAGE
+                                zoomFactor = 0.78f
+                            },
+                            shape = RoundedCornerShape(50),
+                            label = { Text("Fit Page", style = MaterialTheme.typography.labelSmall) }
+                        )
+                        FilledTonalIconButton(
+                            onClick = {
+                                fitMode = ScoreViewFitMode.CUSTOM_ZOOM
+                                zoomFactor = (zoomFactor - 0.15f).coerceAtLeast(0.55f)
+                            },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(Icons.Outlined.ZoomOut, contentDescription = "Zoom out", modifier = Modifier.size(16.dp))
+                        }
+                        Text("${(zoomFactor * 100).toInt()}%", style = MaterialTheme.typography.labelMedium, color = MuseBlueBright)
+                        FilledTonalIconButton(
+                            onClick = {
+                                fitMode = ScoreViewFitMode.CUSTOM_ZOOM
+                                zoomFactor = (zoomFactor + 0.15f).coerceAtMost(2.0f)
+                            },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(Icons.Outlined.ZoomIn, contentDescription = "Zoom in", modifier = Modifier.size(16.dp))
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Auto-Scroll During Playback", style = MaterialTheme.typography.bodyMedium, color = StudioTextPrimary)
+                        Switch(checked = autoScroll, onCheckedChange = { autoScroll = it })
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Show Fingerings (1–5)", style = MaterialTheme.typography.bodyMedium, color = StudioTextPrimary)
+                        Switch(checked = showFingerings, onCheckedChange = { showFingerings = it })
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            if (continuousScroll) "Continuous Vertical Scroll" else "Single Page View",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = StudioTextPrimary
+                        )
+                        Switch(checked = continuousScroll, onCheckedChange = { continuousScroll = it })
+                    }
+
+                    if (pagePlan.pages.size > 1) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Jump to Page", style = MaterialTheme.typography.labelMedium, color = StudioTextSecondary)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                IconButton(
+                                    onClick = { if (currentPageIndex > 0) currentPageIndex-- },
+                                    enabled = currentPageIndex > 0,
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, contentDescription = "Prev page")
+                                }
+                                Text("Page ${currentPageIndex + 1}/${pagePlan.pages.size}", style = MaterialTheme.typography.labelMedium)
+                                IconButton(
+                                    onClick = { if (currentPageIndex < pagePlan.pages.lastIndex) currentPageIndex++ },
+                                    enabled = currentPageIndex < pagePlan.pages.lastIndex,
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = "Next page")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                SettingsSectionCard(title = "Playback & Practice") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(0.25f, 0.50f, 0.75f, 1.0f, 1.25f).forEach { spd ->
+                            FilterChip(
+                                selected = kotlin.math.abs(playbackState.speedMultiplier - spd) < 0.02f,
+                                onClick = { playbackEngine.setSpeed(spd) },
+                                shape = RoundedCornerShape(50),
+                                label = { Text("${(spd * 100).toInt()}%", style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        HandPlaybackMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = playbackState.handMode == mode,
+                                onClick = { playbackEngine.setHandMode(mode) },
+                                shape = RoundedCornerShape(50),
+                                label = {
+                                    Text(
+                                        when (mode) {
+                                            HandPlaybackMode.BOTH -> "Both"
+                                            HandPlaybackMode.RIGHT_ONLY -> "RH Solo"
+                                            HandPlaybackMode.LEFT_ONLY -> "LH Solo"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                }
+                            )
+                        }
+                        FilterChip(
+                            selected = playbackState.loopEnabled,
+                            onClick = {
+                                showSettingsSheet = false
+                                showLoopDialog = true
+                            },
+                            shape = RoundedCornerShape(50),
+                            leadingIcon = { Icon(Icons.Outlined.Repeat, null, modifier = Modifier.size(14.dp)) },
+                            label = {
+                                Text(
+                                    if (playbackState.loopEnabled) "Loop ${playbackState.loopStartMeasure + 1}-${playbackState.loopEndMeasure + 1}" else "Loop",
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+                        )
+                    }
+                }
+
+                SettingsSectionCard(title = "Pedal Lyre & Full Score Pedal") {
+                    ConcertPedalConsole(
+                        softDown = playbackState.softPedal,
+                        sostenutoDown = playbackState.sostenutoPedal,
+                        sustainDown = playbackState.sustainPedal,
+                        fullPedalPiece = playbackState.fullPedalPiece,
+                        onToggleSoft = { playbackEngine.setSoftPedal(!playbackState.softPedal) },
+                        onToggleSostenuto = { playbackEngine.setSostenutoPedal(!playbackState.sostenutoPedal) },
+                        onToggleSustain = { playbackEngine.setSustainPedal(!playbackState.sustainPedal) },
+                        onToggleFullPedalPiece = { viewModel.applyFullPedalToWholeScore() },
+                        compact = false
+                    )
+                }
+
+                SettingsSectionCard(title = "Score Properties & Export") {
+                    OutlinedButton(
+                        onClick = {
+                            showSettingsSheet = false
+                            showMetadataDialog = true
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Outlined.Tune, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Edit Title, Key, Meter & Tempo")
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                showSettingsSheet = false
+                                onExportPdfClick()
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("PDF", style = MaterialTheme.typography.labelMedium)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                showSettingsSheet = false
+                                onExportMusicXmlClick()
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("MusicXML", style = MaterialTheme.typography.labelMedium)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                showSettingsSheet = false
+                                onExportMidiClick()
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("MIDI", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -994,131 +1122,121 @@ private fun NotationEditorToolbar(
 fun ScoreTransportBar(
     playbackState: PlaybackState,
     playbackEngine: PlaybackEngine,
-    onOpenLoopDialog: () -> Unit,
     onNavigateToPlayer: () -> Unit
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(StudioSurface)
+    Surface(
+        color = StudioSurface,
+        modifier = Modifier.fillMaxWidth()
     ) {
-        HorizontalDivider(thickness = 0.6.dp, color = StudioBorder.copy(alpha = 0.55f))
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = "M.${playbackState.currentMeasureIndex + 1}/${playbackState.measureCount}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MuseBlueBright
-                )
-                Slider(
-                    value = playbackState.currentBeat.toFloat().coerceIn(0f, playbackState.totalBeats.toFloat().coerceAtLeast(1f)),
-                    onValueChange = { playbackEngine.seekToBeat(it.toDouble()) },
-                    valueRange = 0f..playbackState.totalBeats.toFloat().coerceAtLeast(1f),
-                    colors = SliderDefaults.colors(
-                        thumbColor = MuseBlueBright,
-                        activeTrackColor = MuseBlue,
-                        inactiveTrackColor = StudioSurfaceHighest
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(22.dp)
-                )
-                Text(
-                    text = "${playbackState.effectiveBpm} BPM",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = StudioTextSecondary
-                )
-            }
-
-            Row(
+        Column(modifier = Modifier.fillMaxWidth()) {
+            HorizontalDivider(thickness = 0.6.dp, color = StudioBorder.copy(alpha = 0.55f))
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                IconButton(onClick = { playbackEngine.rewind() }, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Filled.FastRewind, contentDescription = "Rewind", tint = StudioTextPrimary, modifier = Modifier.size(18.dp))
-                }
-                FilledIconButton(
-                    onClick = { playbackEngine.togglePlayPause() },
-                    colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = MuseBlue,
-                        contentColor = StudioTextPrimary
-                    ),
-                    modifier = Modifier.size(34.dp).testTag("score_play_pause_button")
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(
-                        imageVector = if (playbackState.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                        contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
-                        modifier = Modifier.size(18.dp)
+                    Text(
+                        text = "M.${playbackState.currentMeasureIndex + 1}/${playbackState.measureCount}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MuseBlueBright
+                    )
+                    Slider(
+                        value = playbackState.currentBeat.toFloat().coerceIn(0f, playbackState.totalBeats.toFloat().coerceAtLeast(1f)),
+                        onValueChange = { playbackEngine.seekToBeat(it.toDouble()) },
+                        valueRange = 0f..playbackState.totalBeats.toFloat().coerceAtLeast(1f),
+                        colors = SliderDefaults.colors(
+                            thumbColor = MuseBlueBright,
+                            activeTrackColor = MuseBlue,
+                            inactiveTrackColor = StudioSurfaceHighest
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(22.dp)
+                    )
+                    Text(
+                        text = "${playbackState.effectiveBpm} BPM",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = StudioTextSecondary
                     )
                 }
-                IconButton(onClick = { playbackEngine.stop() }, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Filled.Stop, contentDescription = "Stop", tint = StudioTextPrimary, modifier = Modifier.size(18.dp))
-                }
 
-                listOf(0.25f, 0.50f, 0.75f, 1.0f, 1.25f).forEach { spd ->
-                    val selected = kotlin.math.abs(playbackState.speedMultiplier - spd) < 0.02f
-                    FilterChip(
-                        selected = selected,
-                        onClick = { playbackEngine.setSpeed(spd) },
-                        label = { Text("${(spd * 100).toInt()}%", style = MaterialTheme.typography.labelSmall) }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "${(playbackState.speedMultiplier * 100).toInt()}% · ${
+                            when (playbackState.handMode) {
+                                HandPlaybackMode.BOTH -> "Both"
+                                HandPlaybackMode.RIGHT_ONLY -> "RH"
+                                HandPlaybackMode.LEFT_ONLY -> "LH"
+                            }
+                        }",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = StudioTextMuted
                     )
-                }
 
-                HandPlaybackMode.entries.forEach { mode ->
-                    val selected = playbackState.handMode == mode
-                    FilterChip(
-                        selected = selected,
-                        onClick = { playbackEngine.setHandMode(mode) },
-                        label = {
-                            Text(
-                                when (mode) {
-                                    HandPlaybackMode.BOTH -> "Both"
-                                    HandPlaybackMode.RIGHT_ONLY -> "RH Solo"
-                                    HandPlaybackMode.LEFT_ONLY -> "LH Solo"
-                                },
-                                style = MaterialTheme.typography.labelSmall
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilledTonalIconButton(
+                            onClick = { playbackEngine.rewind() },
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = StudioSurfaceElevated,
+                                contentColor = StudioTextPrimary
+                            ),
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(Icons.Filled.FastRewind, contentDescription = "Rewind", modifier = Modifier.size(17.dp))
+                        }
+                        FilledIconButton(
+                            onClick = { playbackEngine.togglePlayPause() },
+                            colors = IconButtonDefaults.filledIconButtonColors(
+                                containerColor = MuseBlue,
+                                contentColor = StudioTextPrimary
+                            ),
+                            modifier = Modifier.size(38.dp).testTag("score_play_pause_button")
+                        ) {
+                            Icon(
+                                imageVector = if (playbackState.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
+                                modifier = Modifier.size(20.dp)
                             )
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MuseBlueContainer,
-                            selectedLabelColor = MuseBlueBright
-                        )
-                    )
-                }
-
-                FilterChip(
-                    selected = playbackState.loopEnabled,
-                    onClick = onOpenLoopDialog,
-                    leadingIcon = { Icon(Icons.Outlined.Repeat, null, modifier = Modifier.size(14.dp)) },
-                    label = {
-                        Text(
-                            if (playbackState.loopEnabled) "Loop ${playbackState.loopStartMeasure + 1}-${playbackState.loopEndMeasure + 1}" else "Loop",
-                            style = MaterialTheme.typography.labelSmall
-                        )
+                        }
+                        FilledTonalIconButton(
+                            onClick = { playbackEngine.stop() },
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = StudioSurfaceElevated,
+                                contentColor = StudioTextPrimary
+                            ),
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(Icons.Filled.Stop, contentDescription = "Stop", modifier = Modifier.size(17.dp))
+                        }
                     }
-                )
 
-                FilledTonalButton(
-                    onClick = onNavigateToPlayer,
-                    shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                    modifier = Modifier.height(32.dp)
-                ) {
-                    Icon(Icons.Outlined.Piano, null, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Waterfall", style = MaterialTheme.typography.labelSmall)
+                    FilledTonalButton(
+                        onClick = onNavigateToPlayer,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = StudioSurfaceElevated,
+                            contentColor = ChampagneGoldBright
+                        ),
+                        shape = RoundedCornerShape(50),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        modifier = Modifier.height(32.dp)
+                    ) {
+                        Icon(Icons.Outlined.Piano, null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Play Keys", style = MaterialTheme.typography.labelSmall)
+                    }
                 }
             }
         }

@@ -252,6 +252,11 @@ fun PianoStudioAppShell(
     ) {
         val isWideScreen = maxWidth >= 720.dp
         val showChrome = !(studioFullscreen && currentRoute == StudioDestination.STUDIO.route)
+        val showGlobalTopBar = showChrome && (
+            isWideScreen ||
+                currentRoute == StudioDestination.LIBRARY.route ||
+                currentRoute == StudioDestination.AI_LAB.route
+            )
 
         Scaffold(
             modifier = Modifier.fillMaxSize(),
@@ -259,7 +264,7 @@ fun PianoStudioAppShell(
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             contentWindowInsets = WindowInsets.safeDrawing,
             topBar = {
-                if (showChrome) {
+                if (showGlobalTopBar) {
                     MuseScoreTopWorkspaceBar(
                         isWideScreen = isWideScreen,
                         currentRoute = currentRoute,
@@ -267,13 +272,6 @@ fun PianoStudioAppShell(
                         playbackState = playbackState,
                         sampleLoadState = sampleLoadState,
                         onNavigate = ::navigateTo,
-                        onRewind = { viewModel.playbackEngine.rewind() },
-                        onTogglePlay = { viewModel.playbackEngine.togglePlayPause() },
-                        onStop = { viewModel.playbackEngine.stop() },
-                        onToggleMetronome = {
-                            viewModel.playbackEngine.setMetronomeEnabled(!playbackState.metronomeEnabled)
-                        },
-                        onOpenLoop = { showGlobalLoopDialog = true },
                         onRetrySamples = viewModel::retrySampleDownload
                     )
                 }
@@ -494,11 +492,6 @@ private fun MuseScoreTopWorkspaceBar(
     playbackState: PlaybackState,
     sampleLoadState: SampleLoadState,
     onNavigate: (StudioDestination) -> Unit,
-    onRewind: () -> Unit,
-    onTogglePlay: () -> Unit,
-    onStop: () -> Unit,
-    onToggleMetronome: () -> Unit,
-    onOpenLoop: () -> Unit,
     onRetrySamples: () -> Unit
 ) {
     Column(
@@ -609,7 +602,7 @@ private fun MuseScoreTopWorkspaceBar(
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 if (isWideScreen) {
                     CompactPedalStatusStrip(
@@ -645,64 +638,37 @@ private fun MuseScoreTopWorkspaceBar(
                 }
 
                 Surface(
-                    color = StudioSurfaceElevated,
-                    shape = RoundedCornerShape(50)
+                    color = if (playbackState.isPlaying) MuseBlue.copy(alpha = 0.2f) else StudioSurfaceElevated,
+                    border = BorderStroke(
+                        0.8.dp,
+                        if (playbackState.isPlaying) MuseBlue.copy(alpha = 0.65f) else StudioBorder.copy(alpha = 0.6f)
+                    ),
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .clickable { onNavigate(StudioDestination.PLAYER) }
+                        .testTag("now_playing_pill")
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        Text(
-                            text = "M.${playbackState.currentMeasureIndex + 1}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MuseBlueBright
-                        )
-                        if (isWideScreen) {
-                            Text(
-                                text = "${playbackState.effectiveBpm} BPM",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = StudioTextSecondary
-                            )
-                        }
-                    }
-                }
-
-                IconButton(onClick = onRewind, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Filled.FastRewind, contentDescription = "Rewind", tint = StudioTextSecondary, modifier = Modifier.size(17.dp))
-                }
-                FilledIconButton(
-                    onClick = onTogglePlay,
-                    colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = MuseBlue,
-                        contentColor = StudioTextPrimary
-                    ),
-                    modifier = Modifier.size(32.dp)
-                ) {
-                    Icon(
-                        imageVector = if (playbackState.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                        contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
-                        modifier = Modifier.size(17.dp)
-                    )
-                }
-                IconButton(onClick = onStop, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Filled.Stop, contentDescription = "Stop", tint = StudioTextSecondary, modifier = Modifier.size(17.dp))
-                }
-                IconButton(onClick = onToggleMetronome, modifier = Modifier.size(32.dp)) {
-                    Icon(
-                        Icons.Outlined.Timer,
-                        contentDescription = "Metronome",
-                        tint = if (playbackState.metronomeEnabled) ChampagneGoldBright else StudioTextMuted,
-                        modifier = Modifier.size(17.dp)
-                    )
-                }
-                if (isWideScreen) {
-                    IconButton(onClick = onOpenLoop, modifier = Modifier.size(32.dp)) {
                         Icon(
-                            Icons.Outlined.Repeat,
-                            contentDescription = "Loop",
-                            tint = if (playbackState.loopEnabled) MuseBlueBright else StudioTextMuted,
-                            modifier = Modifier.size(17.dp)
+                            imageVector = if (playbackState.isPlaying) Icons.Filled.GraphicEq else Icons.Filled.PlayArrow,
+                            contentDescription = "Open Player",
+                            tint = MuseBlueBright,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = if (isWideScreen) {
+                                "M.${playbackState.currentMeasureIndex + 1} · ${playbackState.effectiveBpm} BPM · Play"
+                            } else {
+                                "M.${playbackState.currentMeasureIndex + 1} · Play"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (playbackState.isPlaying) MuseBlueBright else StudioTextPrimary,
+                            fontWeight = FontWeight.Medium
                         )
                     }
                 }

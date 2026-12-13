@@ -3,30 +3,34 @@ package com.example.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
-import androidx.compose.material.icons.outlined.PanTool
-import androidx.compose.material.icons.outlined.ViewInAr
-import androidx.compose.material.icons.outlined.WaterfallChart
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.audio.HandPlaybackMode
 import com.example.audio.PlaybackEngine
 import com.example.audio.PlaybackState
 import com.example.data.repository.LoadedScoreContent
@@ -35,7 +39,6 @@ import com.example.music.model.midiNoteName
 import com.example.ui.components.ConcertPedalConsole
 import com.example.ui.hands.HandSkinPreset
 import com.example.ui.hands.HandViewMode
-import com.example.ui.hands.RealHandBitmapRig
 import com.example.ui.hands.SmoothedHandPose
 import com.example.ui.hands.drawRealisticPianoAndHandsStage
 import com.example.ui.hands.hitTestPerspectiveKeyboard
@@ -43,9 +46,7 @@ import com.example.ui.hands.updateSmoothedHandPose
 import com.example.ui.piano.KeyboardRangePreset
 import com.example.ui.piano.PianoKeyboardGeometry
 import com.example.ui.theme.*
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
 private class LiveHandsFrameState {
@@ -55,21 +56,14 @@ private class LiveHandsFrameState {
     var nextRightMidis: Set<Int> = emptySet()
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VirtualHandsScreen(
     activeContent: LoadedScoreContent?,
     playbackState: PlaybackState,
     playbackEngine: PlaybackEngine
 ) {
-    val context = LocalContext.current
     val score = (activeContent as? LoadedScoreContent.Notation)?.score
-
-    var handRig by remember { mutableStateOf<RealHandBitmapRig?>(null) }
-    LaunchedEffect(context) {
-        handRig = withContext(Dispatchers.Default) {
-            RealHandBitmapRig.loadOrGet(context)
-        }
-    }
 
     var viewMode by remember { mutableStateOf(HandViewMode.MODE_3D) }
     var cameraPitchDeg by remember { mutableFloatStateOf(46f) }
@@ -77,6 +71,7 @@ fun VirtualHandsScreen(
     var rangePreset by remember { mutableStateOf(KeyboardRangePreset.CENTER_61) }
     var showFingerNumbers by remember { mutableStateOf(true) }
     var showWaterfall by remember { mutableStateOf(true) }
+    var showSettingsSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(score?.id) {
         val evs = score?.playbackEvents ?: return@LaunchedEffect
@@ -102,16 +97,8 @@ fun VirtualHandsScreen(
 
     val transposeOffset = playbackState.transposeSemitones + playbackState.octaveShift * 12
 
-    // Discrete GuidanceReadoutChip readout updates only when activeNoteIds or currentMeasureIndex changes
     val activeChipEvents = remember(playbackState.activeNoteIds, eventById) {
         playbackState.activeNoteIds.mapNotNull { eventById[it] }.sortedBy { it.midiNumber }
-    }
-    val nextChipEvents = remember(events, playbackState.activeNoteIds, playbackState.currentMeasureIndex, score?.id) {
-        val refBeat = activeChipEvents.maxOfOrNull { it.startBeatGlobal }
-            ?: score?.measureTimelines?.getOrNull(playbackState.currentMeasureIndex)?.startBeatGlobal
-            ?: 0.0
-        val nextBeat = events.firstOrNull { it.startBeatGlobal > refBeat + 0.02 }?.startBeatGlobal
-        if (nextBeat == null) emptyList() else events.filter { abs(it.startBeatGlobal - nextBeat) < 0.02 }
     }
 
     val leftPose = remember(rangePreset) { SmoothedHandPose(48f) }
@@ -134,7 +121,7 @@ fun VirtualHandsScreen(
         }
     }
 
-    // Smooth 60-120fps VSync kinematics & waterfall updater (zero top-level recomposition!)
+    // Smooth 60-120fps VSync kinematics & waterfall updater
     LaunchedEffect(keyMap, rangePreset, score?.id) {
         var lastFrameNs = System.nanoTime()
         while (isActive) {
@@ -218,173 +205,71 @@ fun VirtualHandsScreen(
             .fillMaxSize()
             .background(StudioBg)
     ) {
-        // Sleek Obsidian Hands Header & Finger Readouts
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(StudioSurface)
+        // Slim Modern Floating Bar: Live LH / RH Notes + Settings Button
+        Surface(
+            color = StudioSurface,
+            modifier = Modifier.fillMaxWidth()
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 7.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(Icons.Outlined.PanTool, contentDescription = null, tint = MuseBlueBright, modifier = Modifier.size(18.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Virtual Pianist Hands · ${score?.title ?: "Active Score"}",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = StudioTextPrimary
-                        )
-                        Text(
-                            text = "10-finger kinematics & synchronized falling-note guide.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = StudioTextSecondary
-                        )
-                    }
-                    Surface(
-                        color = MuseBlueContainer,
-                        border = BorderStroke(1.dp, MuseBlue.copy(alpha = 0.5f)),
-                        shape = RoundedCornerShape(50)
-                    ) {
-                        Text(
-                            "FINGERING GUIDE",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MuseBlueBright,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
-                        )
-                    }
-                }
-
-                // Controls strip
+            Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    FilterChip(
-                        selected = showWaterfall,
-                        onClick = { showWaterfall = !showWaterfall },
-                        label = { Text("Waterfall") },
-                        leadingIcon = {
-                            Icon(Icons.Outlined.WaterfallChart, contentDescription = null, modifier = Modifier.size(15.dp))
-                        },
-                        modifier = Modifier.testTag("hands_waterfall_toggle")
-                    )
-
-                    HandViewMode.entries.forEach { mode ->
-                        FilterChip(
-                            selected = viewMode == mode,
-                            onClick = { viewMode = mode },
-                            label = { Text(mode.label) },
-                            leadingIcon = if (mode == HandViewMode.MODE_3D) {
-                                { Icon(Icons.Outlined.ViewInAr, contentDescription = null, modifier = Modifier.size(15.dp)) }
-                            } else null,
-                            modifier = Modifier.testTag("hands_mode_${mode.name.lowercase()}")
-                        )
-                    }
-
-                    VerticalDivider(modifier = Modifier.height(20.dp), color = StudioBorder)
-
-                    HandSkinPreset.entries.forEach { preset ->
-                        FilterChip(
-                            selected = skinPreset == preset,
-                            onClick = { skinPreset = preset },
-                            label = { Text(preset.label) },
-                            modifier = Modifier.testTag("hands_skin_${preset.name.lowercase()}")
-                        )
-                    }
-
-                    VerticalDivider(modifier = Modifier.height(20.dp), color = StudioBorder)
-
-                    listOf(
-                        KeyboardRangePreset.PRACTICE_37,
-                        KeyboardRangePreset.COMPACT_49,
-                        KeyboardRangePreset.CENTER_61,
-                        KeyboardRangePreset.FULL_88
-                    ).forEach { rp ->
-                        FilterChip(
-                            selected = rangePreset == rp,
-                            onClick = { rangePreset = rp },
-                            label = { Text(rp.label) }
-                        )
-                    }
-
-                    FilterChip(
-                        selected = showFingerNumbers,
-                        onClick = { showFingerNumbers = !showFingerNumbers },
-                        label = { Text("1–5 Numbers") }
-                    )
-                }
-
-                if (viewMode == HandViewMode.MODE_3D) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(
-                            text = "Camera Pitch ${cameraPitchDeg.toInt()}°",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = StudioTextSecondary
-                        )
-                        Slider(
-                            value = cameraPitchDeg,
-                            onValueChange = { cameraPitchDeg = it },
-                            valueRange = 28f..78f,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(24.dp)
-                                .testTag("hands_camera_angle_slider"),
-                            colors = SliderDefaults.colors(
-                                thumbColor = MuseBlueBright,
-                                activeTrackColor = MuseBlue
-                            )
-                        )
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    GuidanceReadoutChip(
-                        title = "Left Hand",
-                        notesText = activeChipEvents.filter { it.hand == Hand.LEFT }.joinToString(", ") {
-                            val f = playbackState.activeFingers[it.noteId] ?: 3
-                            "${midiNoteName(it.midiNumber)} (#$f)"
-                        }.ifEmpty { "Resting" },
-                        nextText = nextChipEvents.filter { it.hand == Hand.LEFT }.joinToString(", ") {
+                    HandLiveNotePill(
+                        label = "LH",
+                        notes = activeChipEvents.filter { it.hand == Hand.LEFT }.joinToString(" ") {
                             midiNoteName(it.midiNumber)
                         }.ifEmpty { "—" },
                         accent = LeftHandBlue,
                         modifier = Modifier.weight(1f)
                     )
-                    GuidanceReadoutChip(
-                        title = "Right Hand",
-                        notesText = activeChipEvents.filter { it.hand == Hand.RIGHT }.joinToString(", ") {
-                            val f = playbackState.activeFingers[it.noteId] ?: 3
-                            "${midiNoteName(it.midiNumber)} (#$f)"
-                        }.ifEmpty { "Resting" },
-                        nextText = nextChipEvents.filter { it.hand == Hand.RIGHT }.joinToString(", ") {
+                    HandLiveNotePill(
+                        label = "RH",
+                        notes = activeChipEvents.filter { it.hand == Hand.RIGHT }.joinToString(" ") {
                             midiNoteName(it.midiNumber)
                         }.ifEmpty { "—" },
                         accent = RightHandGold,
                         modifier = Modifier.weight(1f)
                     )
+                    Surface(
+                        color = if (showSettingsSheet) MuseBlue.copy(alpha = 0.22f) else StudioSurfaceElevated,
+                        border = BorderStroke(
+                            1.dp,
+                            if (showSettingsSheet) MuseBlue.copy(alpha = 0.6f) else StudioBorder.copy(alpha = 0.6f)
+                        ),
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .clickable { showSettingsSheet = true }
+                            .testTag("hands_settings_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                Icons.Outlined.Settings,
+                                contentDescription = "Hands settings",
+                                tint = if (showSettingsSheet) MuseBlueBright else StudioTextPrimary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                "Settings",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (showSettingsSheet) MuseBlueBright else StudioTextPrimary
+                            )
+                        }
+                    }
                 }
+                HorizontalDivider(thickness = 0.6.dp, color = StudioBorder.copy(alpha = 0.55f))
             }
-            HorizontalDivider(thickness = 0.6.dp, color = StudioBorder.copy(alpha = 0.5f))
         }
 
-        // Photorealistic Piano + Perspective Waterfall + Human Hands Stage
+        // Spacious Sculpted Hands + Perspective Waterfall + Keybed Stage
         val textMeasurer = rememberTextMeasurer()
         val pointerToMidi = remember { mutableMapOf<PointerId, Int>() }
 
@@ -404,166 +289,338 @@ fun VirtualHandsScreen(
             }
         }
 
-        Box(
+        Canvas(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-        ) {
-            Canvas(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .testTag("virtual_hands_stage_canvas")
-                    .pointerInput(keys, viewMode, cameraPitchDeg, showWaterfall) {
-                        awaitPointerEventScope {
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                for (change in event.changes) {
-                                    val pid = change.id
-                                    val oldMidi = pointerToMidi[pid]
-                                    if (change.pressed) {
-                                        val hit = hitTestPerspectiveKeyboard(
-                                            keys = keys,
-                                            sx = change.position.x,
-                                            sy = change.position.y,
-                                            width = size.width.toFloat(),
-                                            height = size.height.toFloat(),
-                                            viewMode = viewMode,
-                                            cameraPitchDeg = cameraPitchDeg,
-                                            showWaterfall = showWaterfall
-                                        )
-                                        if (hit != oldMidi) {
-                                            if (oldMidi != null) {
-                                                pointerToMidi.remove(pid)
-                                                if (oldMidi !in pointerToMidi.values) {
-                                                    playbackEngine.triggerManualKeyUp(oldMidi)
-                                                }
-                                            }
-                                            if (hit != null) {
-                                                val alreadyHeld = hit in pointerToMidi.values
-                                                pointerToMidi[pid] = hit
-                                                if (!alreadyHeld) {
-                                                    playbackEngine.triggerManualKeyDown(hit)
-                                                }
+                .testTag("virtual_hands_stage_canvas")
+                .pointerInput(keys, viewMode, cameraPitchDeg, showWaterfall) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            for (change in event.changes) {
+                                val pid = change.id
+                                val oldMidi = pointerToMidi[pid]
+                                if (change.pressed) {
+                                    val hit = hitTestPerspectiveKeyboard(
+                                        keys = keys,
+                                        sx = change.position.x,
+                                        sy = change.position.y,
+                                        width = size.width.toFloat(),
+                                        height = size.height.toFloat(),
+                                        viewMode = viewMode,
+                                        cameraPitchDeg = cameraPitchDeg,
+                                        showWaterfall = showWaterfall
+                                    )
+                                    if (hit != oldMidi) {
+                                        if (oldMidi != null) {
+                                            pointerToMidi.remove(pid)
+                                            if (oldMidi !in pointerToMidi.values) {
+                                                playbackEngine.triggerManualKeyUp(oldMidi)
                                             }
                                         }
-                                    } else if (oldMidi != null) {
-                                        pointerToMidi.remove(pid)
-                                        if (oldMidi !in pointerToMidi.values) {
-                                            playbackEngine.triggerManualKeyUp(oldMidi)
+                                        if (hit != null) {
+                                            val alreadyHeld = hit in pointerToMidi.values
+                                            pointerToMidi[pid] = hit
+                                            if (!alreadyHeld) {
+                                                playbackEngine.triggerManualKeyDown(hit)
+                                            }
                                         }
+                                    }
+                                } else if (oldMidi != null) {
+                                    pointerToMidi.remove(pid)
+                                    if (oldMidi !in pointerToMidi.values) {
+                                        playbackEngine.triggerManualKeyUp(oldMidi)
                                     }
                                 }
                             }
                         }
                     }
-            ) {
-                @Suppress("UNUSED_EXPRESSION")
-                animTickState.longValue
-                val liveBeat = liveBeatState.doubleValue
-                val st = latestState
-                drawRealisticPianoAndHandsStage(
-                    keys = keys,
-                    keyMap = keyMap,
-                    activeMidiHands = st.activeMidiHands,
-                    manualMidiKeys = st.manualMidiKeys,
-                    nextLeftMidis = frameHolder.nextLeftMidis,
-                    nextRightMidis = frameHolder.nextRightMidis,
-                    leftPose = leftPose,
-                    rightPose = rightPose,
-                    leftFingerMidis = frameHolder.leftFingerMidis,
-                    rightFingerMidis = frameHolder.rightFingerMidis,
-                    handRig = handRig,
-                    viewMode = viewMode,
-                    cameraPitchDeg = cameraPitchDeg,
-                    skinPreset = skinPreset,
-                    showFingerNumbers = showFingerNumbers,
-                    showKeyNames = true,
-                    textMeasurer = textMeasurer,
-                    showWaterfall = showWaterfall,
-                    waterfallEvents = events,
-                    measureTimelines = measureTimelines,
-                    currentBeat = liveBeat,
-                    waterfallSpeed = st.waterfallSpeed,
-                    handMode = st.handMode,
-                    transposeOffset = transposeOffset,
-                    sustainPedalDown = st.sustainPedal
-                )
-            }
-
-            if (handRig == null) {
-                CircularProgressIndicator(
-                    color = MuseBlueBright,
-                    modifier = Modifier.align(Alignment.Center)
-                )
-            }
+                }
+        ) {
+            @Suppress("UNUSED_EXPRESSION")
+            animTickState.longValue
+            val liveBeat = liveBeatState.doubleValue
+            val st = latestState
+            drawRealisticPianoAndHandsStage(
+                keys = keys,
+                keyMap = keyMap,
+                activeMidiHands = st.activeMidiHands,
+                manualMidiKeys = st.manualMidiKeys,
+                nextLeftMidis = frameHolder.nextLeftMidis,
+                nextRightMidis = frameHolder.nextRightMidis,
+                leftPose = leftPose,
+                rightPose = rightPose,
+                leftFingerMidis = frameHolder.leftFingerMidis,
+                rightFingerMidis = frameHolder.rightFingerMidis,
+                viewMode = viewMode,
+                cameraPitchDeg = cameraPitchDeg,
+                skinPreset = skinPreset,
+                showFingerNumbers = showFingerNumbers,
+                showKeyNames = true,
+                textMeasurer = textMeasurer,
+                showWaterfall = showWaterfall,
+                waterfallEvents = events,
+                measureTimelines = measureTimelines,
+                currentBeat = liveBeat,
+                waterfallSpeed = st.waterfallSpeed,
+                handMode = st.handMode,
+                transposeOffset = transposeOffset,
+                sustainPedalDown = st.sustainPedal || st.fullPedalPiece
+            )
         }
 
-        ConcertPedalConsole(
-            softDown = playbackState.softPedal,
-            sostenutoDown = playbackState.sostenutoPedal,
-            sustainDown = playbackState.sustainPedal,
-            fullPedalPiece = playbackState.fullPedalPiece,
-            onToggleSoft = { playbackEngine.setSoftPedal(!playbackState.softPedal) },
-            onToggleSostenuto = { playbackEngine.setSostenutoPedal(!playbackState.sostenutoPedal) },
-            onToggleSustain = { playbackEngine.setSustainPedal(!playbackState.sustainPedal) },
-            onToggleFullPedalPiece = { playbackEngine.setFullPedalPiece(!playbackState.fullPedalPiece) },
-            compact = true,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-        )
-
-        // Sleek Bottom Transport Strip
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(StudioSurface)
+        // Sleek Minimal Bottom Transport Bar
+        Surface(
+            color = StudioSurface,
+            modifier = Modifier.fillMaxWidth()
         ) {
-            HorizontalDivider(thickness = 0.6.dp, color = StudioBorder.copy(alpha = 0.5f))
-            Row(
+            Column(modifier = Modifier.fillMaxWidth()) {
+                HorizontalDivider(thickness = 0.6.dp, color = StudioBorder.copy(alpha = 0.55f))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilledTonalButton(
+                        onClick = {
+                            val cur = playbackEngine.interpolatedBeat()
+                            val prev = events.lastOrNull { it.startBeatGlobal < cur - 0.05 }
+                            playbackEngine.seekToBeat(prev?.startBeatGlobal ?: 0.0)
+                        },
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = StudioSurfaceElevated,
+                            contentColor = StudioTextPrimary
+                        ),
+                        shape = RoundedCornerShape(50),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.testTag("hands_prev_note")
+                    ) {
+                        Icon(Icons.Default.SkipPrevious, null, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Prev", style = MaterialTheme.typography.labelMedium)
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        FilledTonalIconButton(
+                            onClick = { playbackEngine.rewind() },
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = StudioSurfaceElevated,
+                                contentColor = StudioTextPrimary
+                            ),
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            Icon(Icons.Default.Replay, "Rewind", modifier = Modifier.size(18.dp))
+                        }
+                        FilledIconButton(
+                            onClick = { playbackEngine.togglePlayPause() },
+                            colors = IconButtonDefaults.filledIconButtonColors(
+                                containerColor = MuseBlue,
+                                contentColor = StudioTextPrimary
+                            ),
+                            modifier = Modifier
+                                .size(44.dp)
+                                .testTag("hands_play_pause")
+                        ) {
+                            Icon(
+                                if (playbackState.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                "Play or Pause",
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+
+                    FilledTonalButton(
+                        onClick = {
+                            val cur = playbackEngine.interpolatedBeat()
+                            val next = events.firstOrNull { it.startBeatGlobal > cur + 0.05 }
+                            if (next != null) playbackEngine.seekToBeat(next.startBeatGlobal)
+                        },
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = StudioSurfaceElevated,
+                            contentColor = StudioTextPrimary
+                        ),
+                        shape = RoundedCornerShape(50),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.testTag("hands_next_note")
+                    ) {
+                        Text("Next", style = MaterialTheme.typography.labelMedium)
+                        Spacer(Modifier.width(4.dp))
+                        Icon(Icons.Default.SkipNext, null, modifier = Modifier.size(17.dp))
+                    }
+                }
+            }
+        }
+    }
+
+    if (showSettingsSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showSettingsSheet = false },
+            containerColor = StudioSurface,
+            contentColor = StudioTextPrimary,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            dragHandle = { BottomSheetDefaults.DragHandle(color = StudioBorder) }
+        ) {
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                OutlinedButton(
-                    onClick = {
-                        val cur = playbackEngine.interpolatedBeat()
-                        val prev = events.lastOrNull { it.startBeatGlobal < cur - 0.05 }
-                        playbackEngine.seekToBeat(prev?.startBeatGlobal ?: 0.0)
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.testTag("hands_prev_note")
-                ) {
-                    Icon(Icons.Default.SkipPrevious, null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Prev Note")
-                }
+                Text(
+                    text = "Hands & Stage Settings",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = StudioTextPrimary
+                )
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    FilledTonalIconButton(onClick = { playbackEngine.rewind() }) {
-                        Icon(Icons.Default.Replay, "Rewind")
-                    }
-                    FilledIconButton(
-                        onClick = { playbackEngine.togglePlayPause() },
-                        colors = IconButtonDefaults.filledIconButtonColors(containerColor = MuseBlue, contentColor = StudioTextPrimary),
-                        modifier = Modifier.testTag("hands_play_pause")
+                SettingsSectionCard(title = "Stage & Camera") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(if (playbackState.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, "Play or Pause")
+                        Text("Falling Note Waterfall", style = MaterialTheme.typography.bodyMedium, color = StudioTextPrimary)
+                        Switch(
+                            checked = showWaterfall,
+                            onCheckedChange = { showWaterfall = it },
+                            modifier = Modifier.testTag("hands_waterfall_toggle")
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("1–5 Finger Numbers", style = MaterialTheme.typography.bodyMedium, color = StudioTextPrimary)
+                        Switch(
+                            checked = showFingerNumbers,
+                            onCheckedChange = { showFingerNumbers = it }
+                        )
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        HandViewMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = viewMode == mode,
+                                onClick = { viewMode = mode },
+                                shape = RoundedCornerShape(50),
+                                label = { Text(mode.label, style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier.testTag("hands_mode_${mode.name.lowercase()}")
+                            )
+                        }
+                    }
+
+                    if (viewMode == HandViewMode.MODE_3D) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "Pitch ${cameraPitchDeg.toInt()}°",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = StudioTextSecondary
+                            )
+                            Slider(
+                                value = cameraPitchDeg,
+                                onValueChange = { cameraPitchDeg = it },
+                                valueRange = 28f..78f,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(26.dp)
+                                    .testTag("hands_camera_angle_slider"),
+                                colors = SliderDefaults.colors(
+                                    thumbColor = MuseBlueBright,
+                                    activeTrackColor = MuseBlue
+                                )
+                            )
+                        }
                     }
                 }
 
-                OutlinedButton(
-                    onClick = {
-                        val cur = playbackEngine.interpolatedBeat()
-                        val next = events.firstOrNull { it.startBeatGlobal > cur + 0.05 }
-                        if (next != null) playbackEngine.seekToBeat(next.startBeatGlobal)
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.testTag("hands_next_note")
-                ) {
-                    Text("Next Note")
-                    Spacer(Modifier.width(4.dp))
-                    Icon(Icons.Default.SkipNext, null, modifier = Modifier.size(18.dp))
+                SettingsSectionCard(title = "Hand Style & Keyboard") {
+                    Text("Hand Finish", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondary)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        HandSkinPreset.entries.forEach { preset ->
+                            FilterChip(
+                                selected = skinPreset == preset,
+                                onClick = { skinPreset = preset },
+                                shape = RoundedCornerShape(50),
+                                label = { Text(preset.label, style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier.testTag("hands_skin_${preset.name.lowercase()}")
+                            )
+                        }
+                    }
+
+                    Text("Keyboard Range", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondary)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        KeyboardRangePreset.entries.forEach { rp ->
+                            FilterChip(
+                                selected = rangePreset == rp,
+                                onClick = { rangePreset = rp },
+                                shape = RoundedCornerShape(50),
+                                label = { Text(rp.label, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+
+                    Text("Hand Mode & Speed", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondary)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        HandPlaybackMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = playbackState.handMode == mode,
+                                onClick = { playbackEngine.setHandMode(mode) },
+                                shape = RoundedCornerShape(50),
+                                label = {
+                                    Text(
+                                        when (mode) {
+                                            HandPlaybackMode.BOTH -> "Both"
+                                            HandPlaybackMode.RIGHT_ONLY -> "RH Only"
+                                            HandPlaybackMode.LEFT_ONLY -> "LH Only"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                }
+                            )
+                        }
+                        listOf(0.5f, 0.75f, 1.0f).forEach { spd ->
+                            FilterChip(
+                                selected = abs(playbackState.speedMultiplier - spd) < 0.02f,
+                                onClick = { playbackEngine.setSpeed(spd) },
+                                shape = RoundedCornerShape(50),
+                                label = { Text("${(spd * 100).toInt()}%", style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+                }
+
+                SettingsSectionCard(title = "Pedal Lyre") {
+                    ConcertPedalConsole(
+                        softDown = playbackState.softPedal,
+                        sostenutoDown = playbackState.sostenutoPedal,
+                        sustainDown = playbackState.sustainPedal,
+                        fullPedalPiece = playbackState.fullPedalPiece,
+                        onToggleSoft = { playbackEngine.setSoftPedal(!playbackState.softPedal) },
+                        onToggleSostenuto = { playbackEngine.setSostenutoPedal(!playbackState.sostenutoPedal) },
+                        onToggleSustain = { playbackEngine.setSustainPedal(!playbackState.sustainPedal) },
+                        onToggleFullPedalPiece = { playbackEngine.setFullPedalPiece(!playbackState.fullPedalPiece) },
+                        compact = false
+                    )
                 }
             }
         }
@@ -571,23 +628,37 @@ fun VirtualHandsScreen(
 }
 
 @Composable
-private fun GuidanceReadoutChip(
-    title: String,
-    notesText: String,
-    nextText: String,
+private fun HandLiveNotePill(
+    label: String,
+    notes: String,
     accent: Color,
     modifier: Modifier = Modifier
 ) {
     Surface(
         modifier = modifier,
         color = StudioSurfaceElevated,
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
-        shape = RoundedCornerShape(12.dp)
+        border = BorderStroke(0.8.dp, accent.copy(alpha = 0.40f)),
+        shape = RoundedCornerShape(50)
     ) {
-        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = MaterialTheme.typography.labelSmall, color = accent)
-            Text(notesText, style = MaterialTheme.typography.titleSmall, color = StudioTextPrimary, maxLines = 1)
-            Text("Next: $nextText", style = MaterialTheme.typography.labelSmall, color = StudioTextMuted, maxLines = 1)
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(accent)
+            )
+            Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = accent)
+            Text(
+                text = notes,
+                style = MaterialTheme.typography.labelMedium,
+                color = StudioTextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

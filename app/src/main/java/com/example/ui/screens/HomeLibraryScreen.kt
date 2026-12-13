@@ -51,6 +51,7 @@ enum class LibrarySourceTab(val label: String) {
     ONLINE("Online Sheets & PDFs")
 }
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun HomeLibraryScreen(
     scores: List<ScoreEntity>,
@@ -74,6 +75,8 @@ fun HomeLibraryScreen(
     var activeTab by remember { mutableStateOf(LibrarySourceTab.LOCAL) }
     var showCreateDialog by remember { mutableStateOf(false) }
     var showUrlImportDialog by remember { mutableStateOf(false) }
+    var showImportMenu by remember { mutableStateOf(false) }
+    var showFilterSheet by remember { mutableStateOf(false) }
     var onlineSearchQuery by remember { mutableStateOf("") }
     var selectedOnlineFormat by remember { mutableStateOf<OnlineItemFormat?>(null) }
 
@@ -114,47 +117,55 @@ fun HomeLibraryScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Repertoire & Sheets",
+                            text = "Sheet Library",
                             style = MaterialTheme.typography.titleLarge,
                             color = StudioTextPrimary,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "${scores.size} scores · MusicXML, MIDI & native PDF",
+                            text = "${scores.size} scores · MusicXML, MIDI & PDF",
                             style = MaterialTheme.typography.bodySmall,
                             color = StudioTextMuted
                         )
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilledTonalButton(
-                            onClick = { showUrlImportDialog = true },
-                            colors = ButtonDefaults.filledTonalButtonColors(
-                                containerColor = StudioSurfaceElevated,
-                                contentColor = StudioTextPrimary
-                            ),
-                            shape = RoundedCornerShape(50),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                            modifier = Modifier.testTag("add_url_button")
-                        ) {
-                            Icon(Icons.Outlined.Link, contentDescription = null, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("URL", style = MaterialTheme.typography.labelSmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box {
+                            FilledTonalButton(
+                                onClick = { showImportMenu = true },
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = StudioSurfaceElevated,
+                                    contentColor = StudioTextPrimary
+                                ),
+                                shape = RoundedCornerShape(50),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.testTag("import_score_button")
+                            ) {
+                                Icon(Icons.Outlined.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text("Import", style = MaterialTheme.typography.labelMedium)
+                            }
+                            DropdownMenu(expanded = showImportMenu, onDismissRequest = { showImportMenu = false }) {
+                                DropdownMenuItem(
+                                    text = { Text("Import Local File (.xml / .mid / .pdf)") },
+                                    leadingIcon = { Icon(Icons.Outlined.UploadFile, null) },
+                                    onClick = {
+                                        showImportMenu = false
+                                        onImportFileClick()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Download from URL") },
+                                    leadingIcon = { Icon(Icons.Outlined.Link, null) },
+                                    onClick = {
+                                        showImportMenu = false
+                                        showUrlImportDialog = true
+                                    },
+                                    modifier = Modifier.testTag("add_url_button")
+                                )
+                            }
                         }
-                        FilledTonalButton(
-                            onClick = onImportFileClick,
-                            colors = ButtonDefaults.filledTonalButtonColors(
-                                containerColor = StudioSurfaceElevated,
-                                contentColor = StudioTextPrimary
-                            ),
-                            shape = RoundedCornerShape(50),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                            modifier = Modifier.testTag("import_score_button")
-                        ) {
-                            Icon(Icons.Outlined.UploadFile, contentDescription = null, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("File", style = MaterialTheme.typography.labelSmall)
-                        }
+
                         Button(
                             onClick = { showCreateDialog = true },
                             colors = ButtonDefaults.buttonColors(
@@ -162,12 +173,12 @@ fun HomeLibraryScreen(
                                 contentColor = StudioTextPrimary
                             ),
                             shape = RoundedCornerShape(50),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                             modifier = Modifier.testTag("new_blank_score_button")
                         ) {
-                            Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(3.dp))
-                            Text("New", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                            Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("New", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -230,16 +241,62 @@ fun HomeLibraryScreen(
                             .padding(horizontal = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            OutlinedTextField(
+                                value = filterState.query,
+                                onValueChange = onSearchChange,
+                                placeholder = { Text("Search pieces or composers...", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = "Search") },
+                                trailingIcon = {
+                                    if (filterState.query.isNotEmpty()) {
+                                        IconButton(onClick = { onSearchChange("") }) {
+                                            Icon(Icons.Default.Close, contentDescription = "Clear search")
+                                        }
+                                    }
+                                },
+                                singleLine = true,
+                                shape = RoundedCornerShape(16.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = MuseBlue,
+                                    unfocusedBorderColor = StudioBorder,
+                                    focusedContainerColor = StudioSurface,
+                                    unfocusedContainerColor = StudioSurface
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("library_search_input")
+                            )
+
+                            val hasExtraFilters = filterState.selectedGenre != "All" || filterState.selectedDifficulty != "All"
+                            FilledTonalIconButton(
+                                onClick = { showFilterSheet = true },
+                                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = if (hasExtraFilters) MuseBlueContainer else StudioSurface,
+                                    contentColor = if (hasExtraFilters) MuseBlueBright else StudioTextSecondary
+                                ),
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("library_filter_button")
+                            ) {
+                                Icon(Icons.Outlined.Tune, contentDescription = "Filter by genre or level")
+                            }
+                        }
+
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(LibraryCollectionTab.entries) { tab ->
                                 val selected = filterState.collectionTab == tab
                                 FilterChip(
                                     selected = selected,
                                     onClick = { onCollectionTabChange(tab) },
+                                    shape = RoundedCornerShape(50),
                                     label = {
                                         Text(
-                                            text = if (tab == LibraryCollectionTab.ALL) "All Scores" else tab.label,
-                                            style = MaterialTheme.typography.labelLarge
+                                            text = if (tab == LibraryCollectionTab.ALL) "All" else tab.label,
+                                            style = MaterialTheme.typography.labelMedium
                                         )
                                     },
                                     leadingIcon = {
@@ -251,7 +308,7 @@ fun HomeLibraryScreen(
                                                 LibraryCollectionTab.PERSONAL -> Icons.Outlined.FolderSpecial
                                             },
                                             contentDescription = null,
-                                            modifier = Modifier.size(16.dp)
+                                            modifier = Modifier.size(15.dp)
                                         )
                                     },
                                     colors = FilterChipDefaults.filterChipColors(
@@ -260,69 +317,6 @@ fun HomeLibraryScreen(
                                         selectedLeadingIconColor = MuseBlueBright
                                     ),
                                     modifier = Modifier.testTag("collection_tab_${tab.name.lowercase()}")
-                                )
-                            }
-                        }
-
-                        OutlinedTextField(
-                            value = filterState.query,
-                            onValueChange = onSearchChange,
-                            placeholder = { Text("Search scores, composers, or genres...") },
-                            leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = "Search") },
-                            trailingIcon = {
-                                if (filterState.query.isNotEmpty()) {
-                                    IconButton(onClick = { onSearchChange("") }) {
-                                        Icon(Icons.Default.Close, contentDescription = "Clear search")
-                                    }
-                                }
-                            },
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = MuseBlue,
-                                unfocusedBorderColor = StudioBorder,
-                                focusedContainerColor = StudioSurface,
-                                unfocusedContainerColor = StudioSurface
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("library_search_input")
-                        )
-
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(GENRE_FILTERS) { genre ->
-                                val selected = filterState.selectedGenre == genre
-                                SuggestionChip(
-                                    onClick = { onGenreChange(genre) },
-                                    label = { Text(genre, style = MaterialTheme.typography.bodySmall) },
-                                    colors = SuggestionChipDefaults.suggestionChipColors(
-                                        containerColor = if (selected) MuseBlueContainer else StudioSurface,
-                                        labelColor = if (selected) MuseBlueBright else StudioTextSecondary
-                                    ),
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (selected) MuseBlue else StudioBorder
-                                    )
-                                )
-                            }
-                        }
-
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(DIFFICULTY_FILTERS) { diff ->
-                                val selected = filterState.selectedDifficulty == diff
-                                AssistChip(
-                                    onClick = { onDifficultyChange(diff) },
-                                    label = {
-                                        Text(
-                                            if (diff == "All") "All Levels" else diff,
-                                            style = MaterialTheme.typography.labelMedium
-                                        )
-                                    },
-                                    colors = AssistChipDefaults.assistChipColors(
-                                        containerColor = if (selected) StudioSurfaceHighest else Color.Transparent,
-                                        labelColor = if (selected) ChampagneGoldBright else StudioTextMuted
-                                    ),
-                                    border = BorderStroke(1.dp, if (selected) ChampagneGold else StudioBorder)
                                 )
                             }
                         }
@@ -496,6 +490,107 @@ fun HomeLibraryScreen(
                 onImportFromUrl(url, title, composer, genre)
             }
         )
+    }
+
+    if (showFilterSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showFilterSheet = false },
+            containerColor = StudioSurface,
+            contentColor = StudioTextPrimary,
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp)
+                    .padding(bottom = 26.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column {
+                        Text(
+                            text = "Filter Library",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = StudioTextPrimary,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Narrow scores by genre and skill level",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = StudioTextMuted
+                        )
+                    }
+                    TextButton(
+                        onClick = {
+                            onGenreChange("All")
+                            onDifficultyChange("All")
+                        }
+                    ) {
+                        Text("Reset", color = MuseBlueBright)
+                    }
+                }
+
+                SettingsSectionCard(title = "Genre") {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        GENRE_FILTERS.forEach { genre ->
+                            val selected = filterState.selectedGenre == genre
+                            FilterChip(
+                                selected = selected,
+                                onClick = { onGenreChange(genre) },
+                                shape = RoundedCornerShape(50),
+                                label = { Text(genre, style = MaterialTheme.typography.labelSmall) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = StudioSurfaceHighest,
+                                    selectedContainerColor = MuseBlueContainer,
+                                    selectedLabelColor = MuseBlueBright
+                                )
+                            )
+                        }
+                    }
+                }
+
+                SettingsSectionCard(title = "Difficulty") {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        DIFFICULTY_FILTERS.forEach { level ->
+                            val selected = filterState.selectedDifficulty == level
+                            FilterChip(
+                                selected = selected,
+                                onClick = { onDifficultyChange(level) },
+                                shape = RoundedCornerShape(50),
+                                label = { Text(level, style = MaterialTheme.typography.labelSmall) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = StudioSurfaceHighest,
+                                    selectedContainerColor = ChampagneGoldContainer,
+                                    selectedLabelColor = ChampagneGoldBright
+                                )
+                            )
+                        }
+                    }
+                }
+
+                Button(
+                    onClick = { showFilterSheet = false },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MuseBlue,
+                        contentColor = StudioTextPrimary
+                    ),
+                    modifier = Modifier.fillMaxWidth().height(46.dp)
+                ) {
+                    Text("Apply Filters", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
     }
 }
 
@@ -862,7 +957,7 @@ private fun PublicDomainNoticeFooter(modifier: Modifier = Modifier) {
                     color = StudioTextPrimary
                 )
                 Text(
-                    text = "Includes full Bach, Beethoven, Satie & Pachelbel (Canon in Ab Major & D Major). Import or download MusicXML, MIDI, and multi-page PDF sheets anytime.",
+                    text = "Includes Patchubun (Sonata in Ab Major Op. 18 No. 1), Mozart, Beethoven, Yiruma, Bach, Satie & Pachelbel. Import or download MusicXML, MIDI, and multi-page PDF sheets anytime.",
                     style = MaterialTheme.typography.bodySmall,
                     color = StudioTextSecondary
                 )

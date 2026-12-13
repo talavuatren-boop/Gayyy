@@ -66,7 +66,7 @@ class MusicEngineTest {
         ).firstOrNull { it.exists() } ?: error("Could not locate assets/scores directory")
 
         val files = assetDir.listFiles { _, name -> name.endsWith(".musicxml") }?.toList().orEmpty()
-        assertEquals(11, files.size)
+        assertEquals(12, files.size)
         val parsedByName = mutableMapOf<String, ScoreDocument>()
         files.forEach { file ->
             val doc = MusicXmlParser.parseBytes(file.readBytes(), file.name)
@@ -419,14 +419,14 @@ class MusicEngineTest {
     }
 
     @Test
-    fun `notation layout produces finite coordinates across all 11 bundled scores and empty edge cases`() {
+    fun `notation layout produces finite coordinates across all 12 bundled scores and empty edge cases`() {
         val assetDir = listOf(
             File("src/main/assets/scores"),
             File("app/src/main/assets/scores")
         ).firstOrNull { it.exists() } ?: error("Could not locate assets/scores directory")
 
         val files = assetDir.listFiles { _, name -> name.endsWith(".musicxml") }?.toList().orEmpty()
-        assertEquals(11, files.size)
+        assertEquals(12, files.size)
         files.forEach { file ->
             val doc = MusicXmlParser.parseBytes(file.readBytes(), file.name)
             val plan = NotationLayoutEngine.layout(doc, measuresPerSystem = 4)

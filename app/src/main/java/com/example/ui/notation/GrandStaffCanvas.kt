@@ -39,227 +39,7 @@ import com.example.music.model.*
 import com.example.ui.theme.*
 import kotlinx.coroutines.isActive
 import kotlin.math.abs
-import kotlin.math.floor
 import kotlin.math.roundToInt
-
-private object SmuflGlyphs {
-    const val BRACE = "\uE000"
-    const val G_CLEF = "\uE050"
-    const val F_CLEF = "\uE062"
-    const val NOTEHEAD_WHOLE = "\uE0A2"
-    const val NOTEHEAD_HALF = "\uE0A3"
-    const val NOTEHEAD_BLACK = "\uE0A4"
-    const val FLAG_8_UP = "\uE240"
-    const val FLAG_8_DOWN = "\uE241"
-    const val FLAG_16_UP = "\uE242"
-    const val FLAG_16_DOWN = "\uE243"
-    const val FLAT = "\uE260"
-    const val NATURAL = "\uE261"
-    const val SHARP = "\uE262"
-    const val DOUBLE_SHARP = "\uE263"
-    const val DOUBLE_FLAT = "\uE264"
-    const val REST_WHOLE = "\uE4E3"
-    const val REST_HALF = "\uE4E4"
-    const val REST_QUARTER = "\uE4E5"
-    const val REST_8 = "\uE4E6"
-    const val REST_16 = "\uE4E7"
-    const val PEDAL_MARK = "\uE650"
-    const val PEDAL_STAR = "\uE655"
-    const val METRONOME_QUARTER = "\uECA5"
-
-    fun timeSigDigits(number: Int): String {
-        return number.coerceAtLeast(1).toString().map { ch ->
-            ('\uE080'.code + (ch - '0')).toChar()
-        }.joinToString("")
-    }
-
-    fun accidental(acc: Accidental): String? = when (acc) {
-        Accidental.FLAT -> FLAT
-        Accidental.NATURAL -> NATURAL
-        Accidental.SHARP -> SHARP
-        Accidental.DOUBLE_SHARP -> DOUBLE_SHARP
-        Accidental.DOUBLE_FLAT -> DOUBLE_FLAT
-        Accidental.NONE -> null
-    }
-}
-
-private data class PrecomputedBeamPost(
-    val baseX: Float,
-    val startY: Float,
-    val tipTargetY: Float,
-    val beamCount: Int
-)
-
-private data class PrecomputedBeamRun(
-    val stemUp: Boolean,
-    val posts: List<PrecomputedBeamPost>,
-    val dxSpanFactor: Float
-)
-
-private data class PrecomputedTieArc(
-    val x1: Float,
-    val x2: Float,
-    val baseY: Float,
-    val dir: Float
-)
-
-private data class PrecomputedMeasureEngraving(
-    val chordXShifts: Map<String, Float>, // measured in scale=1 units (or head-width factor)
-    val chordShiftMultipliers: Map<String, Float>, // +/- 1f for stemUp seconds
-    val beamedIds: Set<String>,
-    val beamRuns: List<PrecomputedBeamRun>
-)
-
-private class PageEngravingCache(
-    val page: PageLayout,
-    val systems: Map<Int, List<MeasureLayout>>,
-    val measureEngravings: Map<Int, PrecomputedMeasureEngraving>,
-    val ties: List<PrecomputedTieArc>,
-    val noteById: Map<String, NoteLayout>
-)
-
-private fun buildPageEngravingCache(page: PageLayout): PageEngravingCache {
-    val systems = page.measures.groupBy { it.systemIndex }
-    val measureEngravings = HashMap<Int, PrecomputedMeasureEngraving>(page.measures.size)
-    val noteById = HashMap<String, NoteLayout>(page.measures.size * 12)
-    val allNotes = ArrayList<NoteLayout>(page.measures.size * 12)
-
-    page.measures.forEach { m ->
-        val shiftMults = HashMap<String, Float>()
-        listOf(Hand.RIGHT, Hand.LEFT).forEach { hand ->
-            val byBucket = m.noteLayouts
-                .filter { it.note.hand == hand && !it.note.isRest && it.note.pitch != null }
-                .groupBy { (it.note.startBeatInMeasure * 48.0).roundToInt() }
-            byBucket.values.forEach { chord ->
-                if (chord.size >= 2) {
-                    val sorted = chord.sortedBy { it.y }
-                    val stemUp = chord.first().stemUp
-                    for (i in 0 until sorted.size - 1) {
-                        val upper = sorted[i]
-                        val lower = sorted[i + 1]
-                        if (abs(lower.y - upper.y) <= NotationLayoutEngine.STAFF_STEP * 1.15f &&
-                            !shiftMults.containsKey(upper.note.id)
-                        ) {
-                            val target = if (stemUp) upper.note.id else lower.note.id
-                            shiftMults[target] = if (stemUp) 1f else -1f
-                        }
-                    }
-                }
-            }
-        }
-
-        val beamedIds = HashSet<String>()
-        val beamRuns = ArrayList<PrecomputedBeamRun>()
-        val groupSpan = when {
-            m.timeSignature.beats == 6 && m.timeSignature.beatType == 8 -> 1.5
-            m.timeSignature.beats == 3 && m.timeSignature.beatType == 8 -> 1.5
-            m.timeSignature.beats == 3 -> 1.0
-            else -> 1.0
-        }
-
-        val trebleTop = m.trebleTopY
-        val bassTop = m.bassTopY
-        val step = NotationLayoutEngine.STAFF_STEP
-
-        val voiceGroups = m.noteLayouts.groupBy { it.note.hand to it.note.voice }
-        voiceGroups.forEach { (handVoice, voiceNotes) ->
-            val hand = handVoice.first
-            val beatBuckets = voiceNotes
-                .groupBy { (it.note.startBeatInMeasure * 48.0).roundToInt() }
-                .entries
-                .sortedBy { it.key }
-
-            val runs = mutableListOf<List<List<NoteLayout>>>()
-            var currentRun = mutableListOf<List<NoteLayout>>()
-            var currentGroupIdx = -1
-
-            for ((_, bucketNotes) in beatBuckets) {
-                val anchor = bucketNotes.first()
-                val isBeamable = !anchor.note.isRest && anchor.note.noteType.beamCount > 0
-                val grpIdx = floor(anchor.note.startBeatInMeasure / groupSpan).toInt()
-                if (isBeamable) {
-                    val prevBeat = currentRun.lastOrNull()?.first()?.note?.startBeatInMeasure
-                    val gapOk = prevBeat == null || (anchor.note.startBeatInMeasure - prevBeat) <= 1.05
-                    if (currentRun.isEmpty() || (grpIdx == currentGroupIdx && gapOk)) {
-                        currentRun.add(bucketNotes)
-                        currentGroupIdx = grpIdx
-                    } else {
-                        if (currentRun.size >= 2) runs.add(currentRun)
-                        currentRun = mutableListOf(bucketNotes)
-                        currentGroupIdx = grpIdx
-                    }
-                } else {
-                    if (currentRun.size >= 2) runs.add(currentRun)
-                    currentRun = mutableListOf()
-                    currentGroupIdx = -1
-                }
-            }
-            if (currentRun.size >= 2) runs.add(currentRun)
-
-            runs.forEach { run ->
-                val allNotesInRun = run.flatten()
-                val staffTop = if (hand == Hand.RIGHT) trebleTop else bassTop
-                val staffMid = staffTop + 4f * step
-                val avgY = allNotesInRun.map { it.y }.average().toFloat()
-                val stemUp = avgY >= staffMid
-                val minStemLen = 22f
-
-                val posts = run.map { bucket ->
-                    val bx = bucket.first().x
-                    val topY = bucket.minOf { it.y }
-                    val botY = bucket.maxOf { it.y }
-                    val startY = if (stemUp) botY else topY
-                    val tipY = (if (stemUp) topY else botY) + if (stemUp) -minStemLen else minStemLen
-                    val maxBeams = bucket.maxOf { it.note.noteType.beamCount }
-                    bucket.forEach { beamedIds.add(it.note.id) }
-                    PrecomputedBeamPost(bx, startY, tipY, maxBeams)
-                }
-                beamRuns.add(PrecomputedBeamRun(stemUp = stemUp, posts = posts, dxSpanFactor = 1f))
-            }
-        }
-
-        m.noteLayouts.forEach { nl ->
-            noteById[nl.note.id] = nl
-            allNotes.add(nl)
-        }
-
-        measureEngravings[m.measureIndex] = PrecomputedMeasureEngraving(
-            chordXShifts = emptyMap(),
-            chordShiftMultipliers = shiftMults,
-            beamedIds = beamedIds,
-            beamRuns = beamRuns
-        )
-    }
-
-    val ties = ArrayList<PrecomputedTieArc>()
-    allNotes.forEachIndexed { idx, startNl ->
-        if (startNl.note.tieStart && startNl.note.pitch != null) {
-            val endNl = allNotes.drop(idx + 1).firstOrNull {
-                it.note.tieStop &&
-                    it.note.hand == startNl.note.hand &&
-                    it.note.pitch?.midiNumber == startNl.note.pitch.midiNumber &&
-                    it.measureIndex <= startNl.measureIndex + 1
-            }
-            if (endNl != null && (endNl.measureIndex == startNl.measureIndex || endNl.x > startNl.x)) {
-                val x1 = startNl.x + 4.5f
-                val x2 = endNl.x - 4.5f
-                if (x2 > x1 + 4f) {
-                    val dir = if (startNl.stemUp) 1f else -1f
-                    val baseY = startNl.y + dir * (1.2f * NotationLayoutEngine.STAFF_STEP)
-                    ties.add(PrecomputedTieArc(x1 = x1, x2 = x2, baseY = baseY, dir = dir))
-                }
-            }
-        }
-    }
-
-    return PageEngravingCache(
-        page = page,
-        systems = systems,
-        measureEngravings = measureEngravings,
-        ties = ties,
-        noteById = noteById
-    )
-}
 
 /**
  * Dual-layer sheet music canvas:
@@ -894,43 +674,46 @@ private fun DrawScope.drawStaticMeasureNotesSmufl(
             cap = StrokeCap.Butt
         )
 
-        val shift2 = if (stemUp) 5.4f * scale else -5.4f * scale
-        for (i in run.posts.indices) {
-            val p = run.posts[i]
-            if (p.beamCount >= 2) {
-                val px = p.baseX * scale + stemOffset
-                val nextHas2 = i + 1 < run.posts.size && run.posts[i + 1].beamCount >= 2
-                val prevHas2 = i - 1 >= 0 && run.posts[i - 1].beamCount >= 2
-                if (nextHas2) {
-                    val np = run.posts[i + 1]
-                    val npx = np.baseX * scale + stemOffset
-                    val tA = ((px - firstBaseX) / dxSpan).coerceIn(0f, 1f)
-                    val tB = ((npx - firstBaseX) / dxSpan).coerceIn(0f, 1f)
-                    drawLine(
-                        color = MusicInk,
-                        start = Offset(px, y1 + (y2 - y1) * tA + shift2),
-                        end = Offset(npx, y1 + (y2 - y1) * tB + shift2),
-                        strokeWidth = (3.2f * scale).coerceAtLeast(1.8f),
-                        cap = StrokeCap.Butt
-                    )
-                } else if (!prevHas2) {
-                    val stubDir = if (i == run.posts.lastIndex) -1f else 1f
-                    val endX = px + 6.5f * scale * stubDir
-                    val tA = ((px - firstBaseX) / dxSpan).coerceIn(0f, 1f)
-                    val tB = ((endX - firstBaseX) / dxSpan)
-                    drawLine(
-                        color = MusicInk,
-                        start = Offset(px, y1 + (y2 - y1) * tA + shift2),
-                        end = Offset(endX, y1 + (y2 - y1) * tB + shift2),
-                        strokeWidth = (3.2f * scale).coerceAtLeast(1.8f),
-                        cap = StrokeCap.Butt
-                    )
+        val beamStep = if (stemUp) 5.0f * scale else -5.0f * scale
+        for (beamLevel in 2..3) {
+            val levelShift = beamStep * (beamLevel - 1)
+            for (i in run.posts.indices) {
+                val p = run.posts[i]
+                if (p.beamCount >= beamLevel) {
+                    val px = p.baseX * scale + stemOffset
+                    val nextHas = i + 1 < run.posts.size && run.posts[i + 1].beamCount >= beamLevel
+                    val prevHas = i - 1 >= 0 && run.posts[i - 1].beamCount >= beamLevel
+                    if (nextHas) {
+                        val np = run.posts[i + 1]
+                        val npx = np.baseX * scale + stemOffset
+                        val tA = ((px - firstBaseX) / dxSpan).coerceIn(0f, 1f)
+                        val tB = ((npx - firstBaseX) / dxSpan).coerceIn(0f, 1f)
+                        drawLine(
+                            color = MusicInk,
+                            start = Offset(px, y1 + (y2 - y1) * tA + levelShift),
+                            end = Offset(npx, y1 + (y2 - y1) * tB + levelShift),
+                            strokeWidth = (2.8f * scale).coerceAtLeast(1.6f),
+                            cap = StrokeCap.Butt
+                        )
+                    } else if (!prevHas) {
+                        val stubDir = if (i == run.posts.lastIndex) -1f else 1f
+                        val endX = px + 6.5f * scale * stubDir
+                        val tA = ((px - firstBaseX) / dxSpan).coerceIn(0f, 1f)
+                        val tB = ((endX - firstBaseX) / dxSpan)
+                        drawLine(
+                            color = MusicInk,
+                            start = Offset(px, y1 + (y2 - y1) * tA + levelShift),
+                            end = Offset(endX, y1 + (y2 - y1) * tB + levelShift),
+                            strokeWidth = (2.8f * scale).coerceAtLeast(1.6f),
+                            cap = StrokeCap.Butt
+                        )
+                    }
                 }
             }
         }
     }
 
-    val drawnChordStems = mutableSetOf<Pair<Hand, Int>>()
+    val drawnChordStems = mutableSetOf<Triple<Hand, Int, Int>>()
     measure.noteLayouts.forEach { nl ->
         val note = nl.note
         val baseX = nl.x * scale
@@ -1024,9 +807,10 @@ private fun DrawScope.drawStaticMeasureNotesSmufl(
         }
 
         val beatBucket = (note.startBeatInMeasure * 48.0).roundToInt()
-        if (note.noteType != NoteType.WHOLE && note.id !in beamedIds && drawnChordStems.add(note.hand to beatBucket)) {
+        if (note.noteType != NoteType.WHOLE && note.id !in beamedIds && drawnChordStems.add(Triple(note.hand, note.voice, beatBucket))) {
             val chordNotes = measure.noteLayouts.filter {
-                !it.note.isRest && it.note.hand == note.hand && (it.note.startBeatInMeasure * 48.0).roundToInt() == beatBucket
+                !it.note.isRest && it.note.hand == note.hand && it.note.voice == note.voice &&
+                    (it.note.startBeatInMeasure * 48.0).roundToInt() == beatBucket
             }
             val topY = chordNotes.minOf { it.y * scale }
             val botY = chordNotes.maxOf { it.y * scale }
@@ -1046,6 +830,7 @@ private fun DrawScope.drawStaticMeasureNotesSmufl(
             val flagGlyph = when (note.noteType) {
                 NoteType.EIGHTH -> if (stemUp) SmuflGlyphs.FLAG_8_UP else SmuflGlyphs.FLAG_8_DOWN
                 NoteType.SIXTEENTH -> if (stemUp) SmuflGlyphs.FLAG_16_UP else SmuflGlyphs.FLAG_16_DOWN
+                NoteType.THIRTY_SECOND -> if (stemUp) SmuflGlyphs.FLAG_32_UP else SmuflGlyphs.FLAG_32_DOWN
                 else -> null
             }
             if (flagGlyph != null) {
@@ -1088,10 +873,11 @@ private fun DrawScope.drawRestSmufl(
         NoteType.QUARTER -> SmuflGlyphs.REST_QUARTER
         NoteType.EIGHTH -> SmuflGlyphs.REST_8
         NoteType.SIXTEENTH -> SmuflGlyphs.REST_16
+        NoteType.THIRTY_SECOND -> SmuflGlyphs.REST_32
     }
     val refY = when (type) {
         NoteType.WHOLE -> staffTop + 2f * step
-        NoteType.HALF, NoteType.QUARTER, NoteType.EIGHTH, NoteType.SIXTEENTH -> staffTop + 4f * step
+        NoteType.HALF, NoteType.QUARTER, NoteType.EIGHTH, NoteType.SIXTEENTH, NoteType.THIRTY_SECOND -> staffTop + 4f * step
     }
     val gw = musicPaint.measureText(glyph)
     drawIntoCanvas { canvas ->

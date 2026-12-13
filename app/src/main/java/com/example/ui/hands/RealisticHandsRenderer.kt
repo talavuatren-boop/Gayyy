@@ -5,15 +5,20 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.sp
 import com.example.audio.HandPlaybackMode
 import com.example.music.model.Hand
@@ -22,7 +27,6 @@ import com.example.music.model.PlaybackNoteEvent
 import com.example.music.model.midiNoteName
 import com.example.ui.piano.KeyRect
 import com.example.ui.theme.ChampagneGold
-import com.example.ui.theme.ChampagneGoldBright
 import com.example.ui.theme.LeftHandBlue
 import com.example.ui.theme.LeftHandBlueHighlight
 import com.example.ui.theme.MuseBlueBright
@@ -47,7 +51,7 @@ enum class HandSkinPreset(
 ) {
     WARM_NATURAL(
         label = "Natural",
-        alpha = 0.96f,
+        alpha = 0.98f,
         highlightColor = Color(0xFFFCE2CF),
         midColor = Color(0xFFEBC0A4),
         shadowColor = Color(0xFFC89172),
@@ -55,7 +59,7 @@ enum class HandSkinPreset(
     ),
     FAIR_IVORY(
         label = "Porcelain",
-        alpha = 0.96f,
+        alpha = 0.98f,
         highlightColor = Color(0xFFFFEFE6),
         midColor = Color(0xFFF6D6C3),
         shadowColor = Color(0xFFD6AA92),
@@ -63,7 +67,7 @@ enum class HandSkinPreset(
     ),
     DEEP_BRONZE(
         label = "Bronze",
-        alpha = 0.96f,
+        alpha = 0.98f,
         highlightColor = Color(0xFFD29A76),
         midColor = Color(0xFFAE7451),
         shadowColor = Color(0xFF825135),
@@ -71,7 +75,7 @@ enum class HandSkinPreset(
     ),
     STUDIO_GHOST(
         label = "Glass",
-        alpha = 0.72f,
+        alpha = 0.62f,
         highlightColor = Color(0xFFCADBF7),
         midColor = Color(0xFF7D98C4),
         shadowColor = Color(0xFF3E5278),
@@ -253,8 +257,6 @@ fun DrawScope.drawRealisticPianoAndHandsStage(
     transposeOffset: Int = 0,
     sustainPedalDown: Boolean = false
 ) {
-    @Suppress("UNUSED_VARIABLE")
-    val unusedRig = handRig
     val w = size.width
     val h = size.height
     if (w <= 24f || h <= 24f) return
@@ -300,35 +302,67 @@ fun DrawScope.drawRealisticPianoAndHandsStage(
         textMeasurer = textMeasurer
     )
 
-    // 5. Clean Sculpted 3D-Shaded Articulated Hands (smooth, vein-free, soft satin lighting)
+    // 5. Real Photorealistic Vein-Free Articulated Hands (with smooth fallback while decoding)
     val whiteKeyNormW = keys.firstOrNull { !it.isBlack }?.widthFraction ?: (1f / 28f)
     if (handMode != HandPlaybackMode.RIGHT_ONLY) {
-        drawSculptedStudioHand(
-            proj = proj,
-            hand = Hand.LEFT,
-            pose = leftPose,
-            pressedFingerToMidi = leftFingerMidis,
-            whiteKeyNormW = whiteKeyNormW,
-            skin = skinPreset,
-            accent = LeftHandBlue,
-            accentHighlight = LeftHandBlueHighlight,
-            showFingerNumbers = showFingerNumbers,
-            textMeasurer = textMeasurer
-        )
+        if (handRig != null) {
+            drawPhotoRigHand(
+                rig = handRig,
+                proj = proj,
+                hand = Hand.LEFT,
+                pose = leftPose,
+                pressedFingerToMidi = leftFingerMidis,
+                whiteKeyNormW = whiteKeyNormW,
+                skin = skinPreset,
+                accent = LeftHandBlue,
+                accentHighlight = LeftHandBlueHighlight,
+                showFingerNumbers = showFingerNumbers,
+                textMeasurer = textMeasurer
+            )
+        } else {
+            drawSculptedStudioHand(
+                proj = proj,
+                hand = Hand.LEFT,
+                pose = leftPose,
+                pressedFingerToMidi = leftFingerMidis,
+                whiteKeyNormW = whiteKeyNormW,
+                skin = skinPreset,
+                accent = LeftHandBlue,
+                accentHighlight = LeftHandBlueHighlight,
+                showFingerNumbers = showFingerNumbers,
+                textMeasurer = textMeasurer
+            )
+        }
     }
     if (handMode != HandPlaybackMode.LEFT_ONLY) {
-        drawSculptedStudioHand(
-            proj = proj,
-            hand = Hand.RIGHT,
-            pose = rightPose,
-            pressedFingerToMidi = rightFingerMidis,
-            whiteKeyNormW = whiteKeyNormW,
-            skin = skinPreset,
-            accent = RightHandGold,
-            accentHighlight = RightHandGoldHighlight,
-            showFingerNumbers = showFingerNumbers,
-            textMeasurer = textMeasurer
-        )
+        if (handRig != null) {
+            drawPhotoRigHand(
+                rig = handRig,
+                proj = proj,
+                hand = Hand.RIGHT,
+                pose = rightPose,
+                pressedFingerToMidi = rightFingerMidis,
+                whiteKeyNormW = whiteKeyNormW,
+                skin = skinPreset,
+                accent = RightHandGold,
+                accentHighlight = RightHandGoldHighlight,
+                showFingerNumbers = showFingerNumbers,
+                textMeasurer = textMeasurer
+            )
+        } else {
+            drawSculptedStudioHand(
+                proj = proj,
+                hand = Hand.RIGHT,
+                pose = rightPose,
+                pressedFingerToMidi = rightFingerMidis,
+                whiteKeyNormW = whiteKeyNormW,
+                skin = skinPreset,
+                accent = RightHandGold,
+                accentHighlight = RightHandGoldHighlight,
+                showFingerNumbers = showFingerNumbers,
+                textMeasurer = textMeasurer
+            )
+        }
     }
 
     // 6. Seamless Forearm Bottom Fade
@@ -342,6 +376,302 @@ fun DrawScope.drawRealisticPianoAndHandsStage(
         topLeft = Offset(0f, h - vigH),
         size = Size(w, vigH)
     )
+}
+
+private fun colorFilterForPreset(skin: HandSkinPreset): ColorFilter? = when (skin) {
+    HandSkinPreset.WARM_NATURAL -> null
+    HandSkinPreset.FAIR_IVORY -> ColorFilter.colorMatrix(
+        ColorMatrix(
+            floatArrayOf(
+                1.04f, 0f, 0f, 0f, 12f,
+                0f, 1.03f, 0f, 0f, 10f,
+                0f, 0f, 1.06f, 0f, 14f,
+                0f, 0f, 0f, 1f, 0f
+            )
+        )
+    )
+    HandSkinPreset.DEEP_BRONZE -> ColorFilter.colorMatrix(
+        ColorMatrix(
+            floatArrayOf(
+                0.76f, 0f, 0f, 0f, 4f,
+                0f, 0.58f, 0f, 0f, 0f,
+                0f, 0f, 0.46f, 0f, -4f,
+                0f, 0f, 0f, 1f, 0f
+            )
+        )
+    )
+    HandSkinPreset.STUDIO_GHOST -> ColorFilter.colorMatrix(
+        ColorMatrix(
+            floatArrayOf(
+                0.70f, 0f, 0f, 0f, 12f,
+                0f, 0.85f, 0f, 0f, 24f,
+                0f, 0f, 1.15f, 0f, 48f,
+                0f, 0f, 0f, 1f, 0f
+            )
+        )
+    )
+}
+
+/**
+ * Draws an articulated, vein-free photorealistic human hand assembled from [RealHandBitmapRig].
+ * Pivots each finger cleanly at its calibrated MCP knuckle so tips strike the exact piano keys.
+ */
+private fun DrawScope.drawPhotoRigHand(
+    rig: RealHandBitmapRig,
+    proj: StageProjection,
+    hand: Hand,
+    pose: SmoothedHandPose,
+    pressedFingerToMidi: Map<Int, Int>,
+    whiteKeyNormW: Float,
+    skin: HandSkinPreset,
+    accent: Color,
+    accentHighlight: Color,
+    showFingerNumbers: Boolean,
+    textMeasurer: TextMeasurer
+) {
+    if (proj.width <= 24f || proj.height <= 24f) return
+    val isLeft = hand == Hand.LEFT
+    val mirrorSign = if (isLeft) -1f else 1f
+    val cx = pose.centerXNorm
+
+    // Span between Index MCP (0.412) and Pinky MCP (0.686) in normalized photo units = 0.274
+    val pLeft = proj.project(cx - whiteKeyNormW * 1.32f, 1.04f, 0.10f)
+    val pRight = proj.project(cx + whiteKeyNormW * 1.32f, 1.04f, 0.10f)
+    val knuckleSpanPx = abs(pRight.x - pLeft.x).coerceIn(38f, proj.width * 0.28f)
+
+    val k2U = rig.knuckleAnchorInFull[2]?.first ?: 0.412f
+    val k5U = rig.knuckleAnchorInFull[5]?.first ?: 0.686f
+    val mcpSpanU = (k5U - k2U).coerceAtLeast(0.18f)
+
+    val fullHandW = knuckleSpanPx / mcpSpanU
+    val fullHandH = fullHandW / rig.fullAspect
+    val palmVertScale = lerp(0.84f, 1.0f, proj.tiltNorm)
+
+    // Anchor palm at its calibrated dorsal center (0.530, 0.435)
+    val palmAnchorU = 0.530f
+    val palmAnchorV = 0.435f
+    val palmPivotScreen = proj.project(cx + mirrorSign * whiteKeyNormW * 0.10f, 1.06f, 0.145f)
+
+    // Subtle organic wrist pitch rotation toward active fingers
+    val activeTargets = (1..5).filter { pressedFingerToMidi.containsKey(it) }
+    val avgTargetOffset = if (activeTargets.isNotEmpty()) {
+        activeTargets.map { pose.fingerTargetX[it] - cx }.average().toFloat()
+    } else {
+        0f
+    }
+    val palmTiltDeg = (avgTargetOffset / (whiteKeyNormW * 4f).coerceAtLeast(0.02f) * 6f).coerceIn(-7f, 7f)
+    val palmTiltRad = Math.toRadians(palmTiltDeg.toDouble())
+    val cosT = cos(palmTiltRad).toFloat()
+    val sinT = sin(palmTiltRad).toFloat()
+
+    fun palmLocalToScreen(u: Float, v: Float): Offset {
+        val dx = (if (isLeft) (palmAnchorU - u) else (u - palmAnchorU)) * fullHandW
+        val dy = (v - palmAnchorV) * fullHandH * palmVertScale
+        return Offset(
+            palmPivotScreen.x + dx * cosT - dy * sinT,
+            palmPivotScreen.y + dx * sinT + dy * cosT
+        )
+    }
+
+    val colorFilter = colorFilterForPreset(skin)
+
+    // 1. Soft Ambient Cast Shadow beneath Palm & Wrist
+    val wristCenter = palmLocalToScreen(0.53f, 0.80f)
+    val palmMid = palmLocalToScreen(0.52f, 0.58f)
+    val shadowOff = Offset(6f * mirrorSign, 11f)
+    drawOval(
+        brush = Brush.radialGradient(
+            colors = listOf(Color.Black.copy(alpha = 0.34f * skin.alpha), Color.Transparent),
+            center = palmMid + shadowOff,
+            radius = fullHandW * 0.32f
+        ),
+        topLeft = palmMid + shadowOff - Offset(fullHandW * 0.28f, fullHandH * 0.24f),
+        size = Size(fullHandW * 0.56f, fullHandH * 0.48f)
+    )
+
+    // Precompute finger targets so we can draw cast shadows & articulated sprites cleanly
+    data class FingerRenderTarget(
+        val num: Int,
+        val knuckle: Offset,
+        val tipPos: Offset,
+        val press: Float,
+        val isPressed: Boolean
+    )
+
+    val fingerTargets = (1..5).mapNotNull { f ->
+        val kv = rig.knuckleAnchorInFull[f] ?: return@mapNotNull null
+        val knuckle = palmLocalToScreen(kv.first, kv.second)
+        val press = pose.fingerPress[f].coerceIn(0f, 1f)
+        val isPressed = pressedFingerToMidi.containsKey(f)
+        val targetXNorm = if (pose.fingerTargetX[f] > 0f) pose.fingerTargetX[f] else cx
+        val isBlack = pose.fingerTargetIsBlack[f]
+
+        val activeDepthZ = when {
+            f == 1 && isBlack -> 0.56f
+            f == 1 -> 0.88f
+            isBlack -> 0.45f
+            f == 5 -> 0.82f
+            else -> 0.74f
+        }
+        val hoverDepthZ = activeDepthZ + 0.03f
+        val targetZ = lerp(hoverDepthZ, activeDepthZ, press)
+        val targetY = lerp(0.085f, if (isBlack) 0.025f else -0.022f, press)
+        val keyTarget = proj.project(targetXNorm, targetZ, targetY)
+
+        val reachWeight = 0.54f + 0.46f * press
+        val tipPos = Offset(
+            lerp(knuckle.x + (keyTarget.x - knuckle.x) * 0.74f, keyTarget.x, reachWeight),
+            lerp(knuckle.y - (knuckle.y - keyTarget.y) * 0.80f, keyTarget.y, reachWeight)
+        )
+        FingerRenderTarget(f, knuckle, tipPos, press, isPressed)
+    }.associateBy { it.num }
+
+    fun drawFingerShadowAndSprite(ft: FingerRenderTarget) {
+        val sprite = rig.fingerParts[ft.num] ?: return
+        val dxTarget = ft.tipPos.x - ft.knuckle.x
+        val dyTarget = ft.tipPos.y - ft.knuckle.y
+        val targetLen = hypot(dxTarget.toDouble(), dyTarget.toDouble()).toFloat().coerceAtLeast(8f)
+
+        // Cast shadow onto keys beneath finger
+        val lift = 3.5f + (1f - ft.press) * 9.5f
+        val sOff = Offset(lift * 0.48f * mirrorSign, lift)
+        drawLine(
+            color = Color.Black.copy(alpha = (0.30f - 0.08f * ft.press) * skin.alpha),
+            start = ft.knuckle + sOff,
+            end = ft.tipPos + sOff,
+            strokeWidth = (knuckleSpanPx * (if (ft.num == 1) 0.24f else 0.19f)).coerceIn(8f, 22f),
+            cap = StrokeCap.Round
+        )
+
+        val rawW = sprite.widthRatioToFull * fullHandW
+        val rawH = sprite.heightRatioToFull * fullHandH
+        val baseVx = (sprite.tipXFrac - sprite.pivotXFrac) * rawW
+        val baseVy = (sprite.tipYFrac - sprite.pivotYFrac) * rawH
+        val naturalLen = hypot(baseVx.toDouble(), baseVy.toDouble()).toFloat().coerceAtLeast(10f)
+
+        val lenScale = (targetLen / naturalLen).coerceIn(0.70f, 1.36f)
+        val drawW = rawW * lerp(1.0f, 1.03f, ft.press)
+        val drawH = rawH * lenScale
+
+        val vxMirrored = mirrorSign * (sprite.tipXFrac - sprite.pivotXFrac) * drawW
+        val vyLocal = (sprite.tipYFrac - sprite.pivotYFrac) * drawH
+        val angleNatural = atan2(vyLocal.toDouble(), vxMirrored.toDouble())
+        val angleTarget = atan2(dyTarget.toDouble(), dxTarget.toDouble())
+        val rotDeg = Math.toDegrees(angleTarget - angleNatural).toFloat()
+
+        val pivotPxX = sprite.pivotXFrac * drawW
+        val pivotPxY = sprite.pivotYFrac * drawH
+
+        withTransform({
+            translate(ft.knuckle.x, ft.knuckle.y)
+            rotate(rotDeg, pivot = Offset.Zero)
+            scale(mirrorSign, 1f, pivot = Offset.Zero)
+        }) {
+            drawImage(
+                image = sprite.image,
+                dstOffset = IntOffset((-pivotPxX).roundToInt(), (-pivotPxY).roundToInt()),
+                dstSize = IntSize(drawW.roundToInt().coerceAtLeast(1), drawH.roundToInt().coerceAtLeast(1)),
+                alpha = skin.alpha,
+                colorFilter = colorFilter
+            )
+        }
+
+        // Key-strike bloom at fingertip
+        if (ft.isPressed) {
+            val bloomR = (knuckleSpanPx * 0.24f).coerceIn(12f, 24f)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color.White.copy(alpha = 0.50f), accent.copy(alpha = 0.44f), Color.Transparent),
+                    center = ft.tipPos,
+                    radius = bloomR
+                ),
+                radius = bloomR,
+                center = ft.tipPos
+            )
+        }
+
+        // Clean 1–5 finger badge
+        if (showFingerNumbers || ft.isPressed) {
+            val badgePos = Offset(
+                lerp(ft.knuckle.x, ft.tipPos.x, 0.56f),
+                lerp(ft.knuckle.y, ft.tipPos.y, 0.56f)
+            )
+            val r = (knuckleSpanPx * 0.115f).coerceIn(6.5f, 10.5f)
+            drawCircle(
+                color = if (ft.isPressed) accent else Color(0xCC111520),
+                radius = r,
+                center = badgePos
+            )
+            drawCircle(
+                color = if (ft.isPressed) Color.White.copy(alpha = 0.90f) else accentHighlight.copy(alpha = 0.80f),
+                radius = r,
+                center = badgePos,
+                style = Stroke(width = 1.1f)
+            )
+            if (showFingerNumbers && size.width >= 24f && size.height >= 24f) {
+                val tx = badgePos.x - 3.0f
+                val ty = badgePos.y - 5.6f
+                if (tx in 0f..(size.width - 14f) && ty in 0f..(size.height - 14f)) {
+                    drawText(
+                        textMeasurer = textMeasurer,
+                        text = "${ft.num}",
+                        style = TextStyle(
+                            fontFamily = StudioMonoFont,
+                            fontSize = 8.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (ft.isPressed) StudioBg else Color(0xFFF6F4EE)
+                        ),
+                        topLeft = Offset(tx, ty)
+                    )
+                }
+            }
+        }
+    }
+
+    // 2. Thumb beneath palm edge
+    fingerTargets[1]?.let { drawFingerShadowAndSprite(it) }
+
+    // 3. Palm + Wrist + Forearm photo sprite
+    val palmW = rig.palm.widthRatioToFull * fullHandW
+    val palmH = rig.palm.heightRatioToFull * fullHandH * palmVertScale
+    val palmPivotPxX = rig.palm.pivotXFrac * palmW
+    val palmPivotPxY = rig.palm.pivotYFrac * palmH
+    withTransform({
+        translate(palmPivotScreen.x, palmPivotScreen.y)
+        rotate(palmTiltDeg, pivot = Offset.Zero)
+        scale(mirrorSign, 1f, pivot = Offset.Zero)
+    }) {
+        drawImage(
+            image = rig.palm.image,
+            dstOffset = IntOffset((-palmPivotPxX).roundToInt(), (-palmPivotPxY).roundToInt()),
+            dstSize = IntSize(palmW.roundToInt().coerceAtLeast(1), palmH.roundToInt().coerceAtLeast(1)),
+            alpha = skin.alpha,
+            colorFilter = colorFilter
+        )
+    }
+
+    // Subtle L/R indicator wristband
+    val cuffW = (knuckleSpanPx * 0.44f).coerceIn(20f, 38f)
+    val cuffH = 5.5f
+    if (wristCenter.y < size.height - 6f) {
+        drawRoundRect(
+            color = Color(0xCC0D1018),
+            topLeft = Offset(wristCenter.x - cuffW * 0.5f - 1.5f, wristCenter.y - cuffH * 0.5f - 1.5f),
+            size = Size(cuffW + 3f, cuffH + 3f),
+            cornerRadius = CornerRadius(6f, 6f)
+        )
+        drawRoundRect(
+            color = accent.copy(alpha = 0.90f),
+            topLeft = Offset(wristCenter.x - cuffW * 0.5f, wristCenter.y - cuffH * 0.5f),
+            size = Size(cuffW, cuffH),
+            cornerRadius = CornerRadius(4f, 4f)
+        )
+    }
+
+    // 4. Articulated Fingers 2..5 seamlessly overlapping MCP knuckles
+    for (f in 2..5) {
+        fingerTargets[f]?.let { drawFingerShadowAndSprite(it) }
+    }
 }
 
 private fun DrawScope.drawPerspectiveWaterfallStage(
@@ -491,7 +821,6 @@ private fun DrawScope.drawPerspectiveWaterfallStage(
             )
         }
 
-        // Slightly rounded top & bottom silhouette via control points
         val notePath = Path().apply {
             val topMidX = (pTL.x + pTR.x) * 0.5f
             val botMidX = (pBL.x + pBR.x) * 0.5f
@@ -549,7 +878,7 @@ private fun DrawScope.drawPerspectiveWaterfallStage(
 }
 
 /**
- * Clean, smooth, vein-free 3D-shaded sculpted studio hands with organic curvature and soft satin lighting.
+ * Fallback smooth vector hand rendered briefly only while photographic bitmaps decode.
  */
 private fun DrawScope.drawSculptedStudioHand(
     proj: StageProjection,
@@ -573,12 +902,10 @@ private fun DrawScope.drawSculptedStudioHand(
     val palmSpanPx = abs(pRightKey.x - pLeftKey.x).coerceIn(48f, proj.width * 0.34f)
     val baseFingerW = (palmSpanPx * 0.19f).coerceIn(9f, 22f)
 
-    // Anatomical anchor points in perspective space
     val wristCenter = proj.project(cx + mirrorSign * whiteKeyNormW * 0.15f, 1.44f, 0.10f)
     val forearmEnd = proj.project(cx + mirrorSign * whiteKeyNormW * 0.22f, 1.92f, 0.08f)
     val palmCenter = proj.project(cx, 1.18f, 0.15f)
 
-    // MCP knuckle anchors (1 = thumb on inner edge, 2..5 across top of palm)
     val mcpCoords = mapOf(
         1 to (cx - mirrorSign * whiteKeyNormW * 1.45f to 1.24f),
         2 to (cx - mirrorSign * whiteKeyNormW * 1.05f to 1.04f),
@@ -599,7 +926,6 @@ private fun DrawScope.drawSculptedStudioHand(
     val wristHalfW = palmSpanPx * 0.36f
     val forearmHalfW = palmSpanPx * 0.31f
 
-    // 1. Soft Ambient Cast Shadow onto Piano Keys
     val shadowOffset = Offset(6f * mirrorSign, 10f)
     val shadowPalmPath = buildSmoothPalmPath(
         forearmEnd = forearmEnd + shadowOffset,
@@ -613,7 +939,6 @@ private fun DrawScope.drawSculptedStudioHand(
     )
     drawPath(shadowPalmPath, color = Color.Black.copy(alpha = 0.26f * skin.alpha))
 
-    // Helper to draw a single smooth curved finger with soft cylindrical shading + nail + badge
     fun drawSmoothFinger(fingerNum: Int, shadowOnly: Boolean) {
         val knuckle = mcpScreen[fingerNum] ?: return
         val press = pose.fingerPress[fingerNum].coerceIn(0f, 1f)
@@ -633,14 +958,12 @@ private fun DrawScope.drawSculptedStudioHand(
         val targetY = lerp(0.085f, if (isBlack) 0.025f else -0.022f, press)
         val keyTarget = proj.project(targetXNorm, targetZ, targetY)
 
-        // Blend gracefully between relaxed rest reach and exact target key
         val reachWeight = 0.52f + 0.48f * press
         val tipPos = Offset(
             lerp(knuckle.x + (keyTarget.x - knuckle.x) * 0.72f, keyTarget.x, reachWeight),
             lerp(knuckle.y - (knuckle.y - keyTarget.y) * 0.78f, keyTarget.y, reachWeight)
         )
 
-        // Smooth natural pianist arch mid-joint (PIP/DIP)
         val archLift = (palmSpanPx * (0.14f - 0.05f * press)).coerceIn(5f, 18f)
         val midPos = Offset(
             lerp(knuckle.x, tipPos.x, 0.48f),
@@ -677,75 +1000,16 @@ private fun DrawScope.drawSculptedStudioHand(
             tipRadius = fingerThickness * 0.40f
         )
 
-        // Smooth 3D satin gradient (no veins or harsh lines)
-        val bodyBrush = if (skin == HandSkinPreset.STUDIO_GHOST) {
-            Brush.linearGradient(
-                colors = listOf(
-                    accentHighlight.copy(alpha = 0.55f * skin.alpha),
-                    skin.midColor.copy(alpha = skin.alpha),
-                    skin.shadowColor.copy(alpha = skin.alpha)
-                ),
-                start = midPos - Offset(fingerThickness * 0.4f, fingerThickness * 0.5f),
-                end = tipPos + Offset(fingerThickness * 0.4f, fingerThickness * 0.5f)
-            )
-        } else {
-            Brush.linearGradient(
-                colors = listOf(
-                    skin.highlightColor.copy(alpha = skin.alpha),
-                    skin.midColor.copy(alpha = skin.alpha),
-                    skin.shadowColor.copy(alpha = skin.alpha)
-                ),
-                start = midPos - Offset(fingerThickness * 0.45f, fingerThickness * 0.4f),
-                end = tipPos + Offset(fingerThickness * 0.45f, fingerThickness * 0.4f)
-            )
-        }
-
+        val bodyBrush = Brush.linearGradient(
+            colors = listOf(
+                skin.highlightColor.copy(alpha = skin.alpha),
+                skin.midColor.copy(alpha = skin.alpha),
+                skin.shadowColor.copy(alpha = skin.alpha)
+            ),
+            start = midPos - Offset(fingerThickness * 0.45f, fingerThickness * 0.4f),
+            end = tipPos + Offset(fingerThickness * 0.45f, fingerThickness * 0.4f)
+        )
         drawPath(path = fingerPath, brush = bodyBrush)
-
-        // Subtle soft outer rim for crisp separation against keys
-        drawPath(
-            path = fingerPath,
-            color = if (skin == HandSkinPreset.STUDIO_GHOST) {
-                accentHighlight.copy(alpha = 0.65f)
-            } else {
-                skin.shadowColor.copy(alpha = 0.45f * skin.alpha)
-            },
-            style = Stroke(width = 1.0f)
-        )
-
-        // Soft glossy studio highlight along upper ridge
-        val sheenPath = Path().apply {
-            moveTo(lerp(knuckle.x, midPos.x, 0.2f), lerp(knuckle.y, midPos.y, 0.2f))
-            quadraticTo(midPos.x, midPos.y - 1f, lerp(midPos.x, tipPos.x, 0.65f), lerp(midPos.y, tipPos.y, 0.65f))
-        }
-        drawPath(
-            path = sheenPath,
-            color = Color.White.copy(alpha = if (skin == HandSkinPreset.STUDIO_GHOST) 0.30f else 0.16f),
-            style = Stroke(width = (fingerThickness * 0.24f).coerceAtLeast(2f), cap = StrokeCap.Round)
-        )
-
-        // Smooth soft oval fingernail near tip
-        val nailCenter = Offset(lerp(midPos.x, tipPos.x, 0.84f), lerp(midPos.y, tipPos.y, 0.84f))
-        val nailR = (fingerThickness * 0.26f).coerceIn(2.2f, 5.2f)
-        drawOval(
-            color = skin.nailColor.copy(alpha = 0.72f * skin.alpha),
-            topLeft = Offset(nailCenter.x - nailR * 0.88f, nailCenter.y - nailR),
-            size = Size(nailR * 1.76f, nailR * 1.85f)
-        )
-
-        // Active press bloom & finger badge
-        if (isPressed) {
-            val bloomR = (palmSpanPx * 0.18f).coerceIn(12f, 24f)
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(Color.White.copy(alpha = 0.48f), accent.copy(alpha = 0.44f), Color.Transparent),
-                    center = tipPos,
-                    radius = bloomR
-                ),
-                radius = bloomR,
-                center = tipPos
-            )
-        }
 
         if (showFingerNumbers || isPressed) {
             val badgePos = Offset(
@@ -757,12 +1021,6 @@ private fun DrawScope.drawSculptedStudioHand(
                 color = if (isPressed) accent else Color(0xCC111520),
                 radius = r,
                 center = badgePos
-            )
-            drawCircle(
-                color = if (isPressed) Color.White.copy(alpha = 0.90f) else accentHighlight.copy(alpha = 0.80f),
-                radius = r,
-                center = badgePos,
-                style = Stroke(width = 1.1f)
             )
             if (showFingerNumbers && size.width >= 24f && size.height >= 24f) {
                 val tx = badgePos.x - 3.0f
@@ -784,11 +1042,9 @@ private fun DrawScope.drawSculptedStudioHand(
         }
     }
 
-    // 2. Thumb underneath/side edge (shadow + body)
     drawSmoothFinger(1, shadowOnly = true)
     drawSmoothFinger(1, shadowOnly = false)
 
-    // 3. Smooth Sculpted Palm & Forearm (zero veins or harsh bones)
     val palmPath = buildSmoothPalmPath(
         forearmEnd = forearmEnd,
         wristCenter = wristCenter,
@@ -801,52 +1057,16 @@ private fun DrawScope.drawSculptedStudioHand(
     )
 
     val palmBrush = Brush.radialGradient(
-        colors = if (skin == HandSkinPreset.STUDIO_GHOST) {
-            listOf(
-                accentHighlight.copy(alpha = 0.45f * skin.alpha),
-                skin.midColor.copy(alpha = skin.alpha),
-                skin.shadowColor.copy(alpha = skin.alpha)
-            )
-        } else {
-            listOf(
-                skin.highlightColor.copy(alpha = skin.alpha),
-                skin.midColor.copy(alpha = skin.alpha),
-                skin.shadowColor.copy(alpha = skin.alpha)
-            )
-        },
+        colors = listOf(
+            skin.highlightColor.copy(alpha = skin.alpha),
+            skin.midColor.copy(alpha = skin.alpha),
+            skin.shadowColor.copy(alpha = skin.alpha)
+        ),
         center = palmCenter - Offset(mirrorSign * palmSpanPx * 0.12f, palmSpanPx * 0.08f),
         radius = (palmSpanPx * 1.15f).coerceAtLeast(36f)
     )
     drawPath(path = palmPath, brush = palmBrush)
-    drawPath(
-        path = palmPath,
-        color = if (skin == HandSkinPreset.STUDIO_GHOST) {
-            accentHighlight.copy(alpha = 0.65f)
-        } else {
-            skin.shadowColor.copy(alpha = 0.40f * skin.alpha)
-        },
-        style = Stroke(width = 1.1f)
-    )
 
-    // Subtle soft rounded wrist cuff pill showing L/R identity
-    val cuffW = (palmSpanPx * 0.34f).coerceIn(20f, 38f)
-    val cuffH = 6.0f
-    if (wristCenter.y < size.height - 6f) {
-        drawRoundRect(
-            color = Color(0xCC0D1018),
-            topLeft = Offset(wristCenter.x - cuffW * 0.5f - 1.5f, wristCenter.y - cuffH * 0.5f - 1.5f),
-            size = Size(cuffW + 3f, cuffH + 3f),
-            cornerRadius = CornerRadius(6f, 6f)
-        )
-        drawRoundRect(
-            color = accent.copy(alpha = 0.92f),
-            topLeft = Offset(wristCenter.x - cuffW * 0.5f, wristCenter.y - cuffH * 0.5f),
-            size = Size(cuffW, cuffH),
-            cornerRadius = CornerRadius(4f, 4f)
-        )
-    }
-
-    // 4. Shadows & Bodies of Fingers 2..5 smoothly seated onto the MCP arch
     for (f in 2..5) drawSmoothFinger(f, shadowOnly = true)
     for (f in 2..5) drawSmoothFinger(f, shadowOnly = false)
 }
@@ -861,7 +1081,6 @@ private fun buildSmoothPalmPath(
     forearmHalfW: Float,
     mirrorSign: Float
 ): Path {
-    // Inner side (thumb side) vs outer side (pinky side)
     val innerWrist = Offset(wristCenter.x - mirrorSign * wristHalfW, wristCenter.y)
     val outerWrist = Offset(wristCenter.x + mirrorSign * wristHalfW, wristCenter.y)
     val innerForearm = Offset(forearmEnd.x - mirrorSign * forearmHalfW, forearmEnd.y)

@@ -27,7 +27,8 @@ enum class NoteType(
     HALF(2.0, "Half", "half", 0),
     QUARTER(1.0, "Quarter", "quarter", 0),
     EIGHTH(0.5, "Eighth", "eighth", 1),
-    SIXTEENTH(0.25, "16th", "16th", 2);
+    SIXTEENTH(0.25, "16th", "16th", 2),
+    THIRTY_SECOND(0.125, "32nd", "32nd", 3);
 
     companion object {
         fun fromXml(type: String?): NoteType = when (type?.lowercase()) {
@@ -35,7 +36,8 @@ enum class NoteType(
             "half" -> HALF
             "quarter" -> QUARTER
             "eighth" -> EIGHTH
-            "16th", "32nd", "64th" -> SIXTEENTH
+            "16th" -> SIXTEENTH
+            "32nd", "64th" -> THIRTY_SECOND
             else -> QUARTER
         }
 
@@ -49,7 +51,8 @@ enum class NoteType(
                 EIGHTH to true,
                 EIGHTH to false,
                 SIXTEENTH to true,
-                SIXTEENTH to false
+                SIXTEENTH to false,
+                THIRTY_SECOND to false
             )
             return candidates.minByOrNull { (type, dotted) ->
                 val target = if (dotted) type.baseBeats * 1.5 else type.baseBeats

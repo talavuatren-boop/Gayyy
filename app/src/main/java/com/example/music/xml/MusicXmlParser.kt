@@ -130,6 +130,7 @@ object MusicXmlParser {
         partElements.forEachIndexed { partIndex, partEl ->
             var currentDivisions = 1
             var currentStaves = 1
+            var activeKey = globalKey
 
             partEl.childElements("measure").forEachIndexed { mIdx, measureEl ->
                 val numStr = measureEl.getAttribute("number")
@@ -138,6 +139,8 @@ object MusicXmlParser {
                     measureOrder.add(measureNum)
                     measureNotesMap[measureNum] = mutableListOf()
                     measureMetaMap[measureNum] = MeasureMeta()
+                } else {
+                    measureMetaMap[measureNum]?.keySignature?.let { activeKey = it }
                 }
 
                 var cursorTicks = 0
@@ -165,6 +168,7 @@ object MusicXmlParser {
                                         globalKey = k
                                         hasSetGlobalKey = true
                                     }
+                                    activeKey = k
                                     measureMetaMap[measureNum]?.keySignature = k
                                 }
                             }
@@ -325,7 +329,7 @@ object MusicXmlParser {
                             }
 
                             val startBeat = snapBeat(startTicks / div)
-                            val durBeats = if (isGrace) 0.25 else (durTicks / div).coerceAtLeast(0.125)
+                            val durBeats = if (isGrace) 0.125 else (durTicks / div).coerceAtLeast(0.125)
                             val noteType = if (typeText != null) NoteType.fromXml(typeText) else NoteType.fromDurationBeats(durBeats).first
 
                             val hand = when {
@@ -337,7 +341,7 @@ object MusicXmlParser {
                             val finalStaff = if (hand == Hand.RIGHT) 1 else 2
                             val acc = explicitAcc ?: inferExplicitAccidental(
                                 pitch = pitch,
-                                key = measureMetaMap[measureNum]?.keySignature ?: globalKey
+                                key = activeKey
                             )
 
                             measureNotesMap[measureNum]?.add(

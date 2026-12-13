@@ -103,10 +103,23 @@ class MusicEngineTest {
         assertEquals(32, patchubunSonata.measures.size)
 
         assertEquals(35, parsedByName["prelude_c_major.musicxml"]?.measures?.size)
-        assertEquals(86, parsedByName["fur_elise.musicxml"]?.measures?.size)
-        assertEquals(96, parsedByName["turkish_march.musicxml"]?.measures?.size)
-        assertEquals(38, parsedByName["river_flows_in_you.musicxml"]?.measures?.size)
-        assertEquals(59, parsedByName["ode_to_joy_arranged.musicxml"]?.measures?.size)
+        val furElise = parsedByName["fur_elise.musicxml"] ?: error("Missing fur_elise.musicxml")
+        assertEquals(106, furElise.measures.size)
+        assertTrue(furElise.measures.flatMap { it.notes }.any { it.noteType == NoteType.THIRTY_SECOND })
+
+        val turkishMarch = parsedByName["turkish_march.musicxml"] ?: error("Missing turkish_march.musicxml")
+        assertEquals(135, turkishMarch.measures.size)
+        assertTrue(turkishMarch.measures.any { it.keySignature?.fifths == 3 })
+
+        val riverFlows = parsedByName["river_flows_in_you.musicxml"] ?: error("Missing river_flows_in_you.musicxml")
+        assertEquals(45, riverFlows.measures.size)
+        assertEquals(TimeSignature(5, 4), riverFlows.measures[19].timeSignature)
+
+        val odeToJoy = parsedByName["ode_to_joy_arranged.musicxml"] ?: error("Missing ode_to_joy_arranged.musicxml")
+        assertEquals(82, odeToJoy.measures.size)
+        assertEquals(KeySignature(-3, "major"), odeToJoy.measures[9].keySignature)
+        assertEquals(TimeSignature(3, 4), odeToJoy.measures[43].timeSignature)
+
         assertEquals(32, parsedByName["canon_in_d.musicxml"]?.measures?.size)
         assertEquals(36, parsedByName["moonlight_sonata.musicxml"]?.measures?.size)
         assertEquals(39, parsedByName["gymnopedie_1.musicxml"]?.measures?.size)
@@ -534,5 +547,22 @@ class MusicEngineTest {
         assertEquals(0 to 0, doc68.metronomeTickAtBeat(0.0))
         assertEquals(1 to 1, doc68.metronomeTickAtBeat(1.5))
         assertEquals(2 to 0, doc68.metronomeTickAtBeat(3.0))
+    }
+
+    @Test
+    fun `shared engraving cache computes beam runs and tie arcs cleanly for pdf and canvas`() {
+        val assetDir = listOf(
+            File("src/main/assets/scores"),
+            File("app/src/main/assets/scores")
+        ).firstOrNull { it.exists() } ?: error("Could not locate assets/scores directory")
+
+        val furElise = File(assetDir, "fur_elise.musicxml")
+        val doc = MusicXmlParser.parseBytes(furElise.readBytes(), furElise.name)
+        val plan = NotationLayoutEngine.layout(doc, measuresPerSystem = 4)
+        assertTrue(plan.pages.isNotEmpty())
+        val cache = com.example.ui.notation.buildPageEngravingCache(plan.pages.first())
+        val totalBeams = cache.measureEngravings.values.sumOf { it.beamRuns.size }
+        assertTrue("Expected beamed eighth/sixteenth runs on page 1, got $totalBeams", totalBeams > 0)
+        assertTrue(cache.systems.isNotEmpty())
     }
 }

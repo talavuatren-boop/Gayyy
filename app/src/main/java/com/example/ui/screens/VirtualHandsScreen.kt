@@ -25,6 +25,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -39,6 +40,7 @@ import com.example.music.model.midiNoteName
 import com.example.ui.components.ConcertPedalConsole
 import com.example.ui.hands.HandSkinPreset
 import com.example.ui.hands.HandViewMode
+import com.example.ui.hands.RealHandBitmapRig
 import com.example.ui.hands.SmoothedHandPose
 import com.example.ui.hands.drawRealisticPianoAndHandsStage
 import com.example.ui.hands.hitTestPerspectiveKeyboard
@@ -46,7 +48,9 @@ import com.example.ui.hands.updateSmoothedHandPose
 import com.example.ui.piano.KeyboardRangePreset
 import com.example.ui.piano.PianoKeyboardGeometry
 import com.example.ui.theme.*
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
 private class LiveHandsFrameState {
@@ -64,6 +68,12 @@ fun VirtualHandsScreen(
     playbackEngine: PlaybackEngine
 ) {
     val score = (activeContent as? LoadedScoreContent.Notation)?.score
+    val context = LocalContext.current
+    val handRig by produceState<RealHandBitmapRig?>(initialValue = null, context) {
+        value = withContext(Dispatchers.Default) {
+            RealHandBitmapRig.loadOrGet(context)
+        }
+    }
 
     var viewMode by remember { mutableStateOf(HandViewMode.MODE_3D) }
     var cameraPitchDeg by remember { mutableFloatStateOf(46f) }
@@ -353,6 +363,7 @@ fun VirtualHandsScreen(
                 rightPose = rightPose,
                 leftFingerMidis = frameHolder.leftFingerMidis,
                 rightFingerMidis = frameHolder.rightFingerMidis,
+                handRig = handRig,
                 viewMode = viewMode,
                 cameraPitchDeg = cameraPitchDeg,
                 skinPreset = skinPreset,

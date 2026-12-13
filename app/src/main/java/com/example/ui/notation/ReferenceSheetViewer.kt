@@ -331,11 +331,12 @@ fun ReferenceSheetViewer(
                     }
                 } else {
                     val img = pageImages[currentPage]
+                    val singlePageVScroll = rememberScrollState(currentPage)
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .horizontalScroll(hScroll)
-                            .verticalScroll(rememberScrollState())
+                            .verticalScroll(singlePageVScroll)
                             .padding(12.dp),
                         contentAlignment = Alignment.TopCenter
                     ) {
